@@ -110,6 +110,20 @@ export const resetStats = (managerStoreId) =>
   api.post(`${getManagerApiPrefix(managerStoreId)}/dashboard/reset-stats`);
 export const syncProducts = (managerStoreId) =>
   api.post(`${getManagerApiPrefix(managerStoreId)}/products/google-sheets-sync`);
+
+export const getMirrorSheetStatus = (managerStoreId) =>
+  api.get(`${getManagerApiPrefix(managerStoreId)}/products/mirror-sheet/status`);
+export const createMirrorSheet = (managerStoreId) =>
+  api.post(`${getManagerApiPrefix(managerStoreId)}/products/mirror-sheet/create`);
+export const bindMirrorSheet = (spreadsheetId, managerStoreId) =>
+  api.post(`${getManagerApiPrefix(managerStoreId)}/products/mirror-sheet/bind`, { spreadsheetId });
+export const setMirrorSheetEnabled = (enabled, managerStoreId) =>
+  api.put(`${getManagerApiPrefix(managerStoreId)}/products/mirror-sheet/enabled`, { enabled });
+export const pushMirrorSheetAll = (managerStoreId) =>
+  api.post(`${getManagerApiPrefix(managerStoreId)}/products/mirror-sheet/push-all`);
+export const getMirrorSheetAppsScript = (managerStoreId) =>
+  api.get(`${getManagerApiPrefix(managerStoreId)}/products/mirror-sheet/apps-script`);
+
 export const registerTelegramWebhook = (managerStoreId) =>
   api.post(`${getManagerApiPrefix(managerStoreId)}/telegram/webhook/register`);
 export const getTelegramWebhookInfo = (managerStoreId) =>

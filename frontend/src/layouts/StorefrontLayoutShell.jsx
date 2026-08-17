@@ -1,6 +1,7 @@
 import { Outlet } from "react-router-dom";
 import Header from "../components/layout/Header";
 import Footer from "../components/layout/Footer";
+import { useSilentCatalogSync } from "../hooks/useSilentCatalogSync";
 import { useStorefrontBranding } from "../context/StorefrontBrandingContext";
 import AlibabaThemeProvider from "../vitrines/alibaba/AlibabaThemeProvider";
 import AlibabaHeader from "../vitrines/alibaba/components/AlibabaHeader";
@@ -16,6 +17,7 @@ import BrandsamaFooter from "../vitrines/brandsama/components/BrandsamaFooter";
  */
 export default function StorefrontLayoutShell() {
   const { vitrineTemplate, loading } = useStorefrontBranding();
+  useSilentCatalogSync();
 
   if (loading) {
     return (

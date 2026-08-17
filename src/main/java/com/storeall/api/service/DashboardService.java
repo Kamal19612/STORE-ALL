@@ -32,8 +32,21 @@ public class DashboardService {
     @Autowired
     private ProductRepository productRepository;
 
-    public void resetStatistics() {
-        orderRepository.deleteAll();
+    @Autowired
+    private OrderService orderService;
+
+    /**
+     * Réinitialise les statistiques de la boutique donnée uniquement
+     * (suppression définitive de ses commandes, pas des autres tenants).
+     */
+    @Transactional
+    public int resetStatistics(Long storeId) {
+        if (storeId == null) {
+            throw new IllegalArgumentException("storeId requis pour réinitialiser les statistiques");
+        }
+        int deleted = orderService.permanentlyDeleteAllOrdersForStore(storeId);
+        log.info("Dashboard reset-stats : {} commande(s) supprimée(s) pour storeId={}", deleted, storeId);
+        return deleted;
     }
 
     @Transactional(readOnly = true)

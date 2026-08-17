@@ -24,5 +24,9 @@ public interface NotificationOutboxRepository extends JpaRepository<Notification
     @Modifying
     @Query("DELETE FROM NotificationOutbox n WHERE n.orderId IN :ids")
     void deleteByOrderIdIn(@Param("ids") java.util.Collection<Long> ids);
+
+    @Modifying
+    @Query("DELETE FROM NotificationOutbox n WHERE n.storeId = :storeId")
+    void deleteByStoreId(@Param("storeId") Long storeId);
 }
 

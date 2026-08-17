@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CheckCircle, Clock, Home as HomeIcon, MessageSquare, XCircle } from "lucide-react";
 import { getPaymentStatus, resolveYengapayReturn } from "../../services/api";
 import { useStorefrontHref } from "../../hooks/useStorefrontHref";
+import { useStorefrontBranding } from "../../context/StorefrontBrandingContext";
 import { clearCartAfterPayment } from "../../utils/cartAfterPayment";
 import { setActiveStoreCode } from "../../services/store/storeContext";
 import { clearYengapayCheckoutPending } from "../../utils/pendingYengapayReturn";
@@ -23,6 +24,7 @@ const PaymentWhatsAppBridge = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { home } = useStorefrontHref();
+  const { displayName } = useStorefrontBranding();
   const orderNumber = searchParams.get("order") || "";
   const yengapayPaymentId = searchParams.get("yengapay_payment_id") || "";
   const yengapayStatus = (searchParams.get("yengapay_status") || "").toLowerCase();
@@ -199,7 +201,7 @@ const PaymentWhatsAppBridge = () => {
               <p className="mt-3 text-gray-600">
                 Commande{" "}
                 <span className="font-bold text-primary">#{displayOrder}</span>
-                {paid ? " — merci pour votre achat." : "."}
+                {paid ? ` — merci pour votre achat chez ${displayName}.` : "."}
               </p>
             ) : null}
 

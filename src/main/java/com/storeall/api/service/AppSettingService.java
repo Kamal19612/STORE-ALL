@@ -92,6 +92,34 @@ public class AppSettingService {
             .filter(v -> v != null && !v.isBlank());
     }
 
+    /**
+     * Nom affiché d'une boutique : réglage {@code store_name} → {@link Store#getName()} → {@link Store#getCode()}.
+     */
+    @Transactional(readOnly = true)
+    public String resolveStoreDisplayName(Long storeId) {
+        if (storeId != null) {
+            Optional<String> fromSetting = getSettingValueForStore(storeId, "store_name");
+            if (fromSetting.isPresent()) {
+                return fromSetting.get().trim();
+            }
+            Optional<Store> store = storeRepository.findById(storeId);
+            if (store.isPresent()) {
+                Store s = store.get();
+                if (s.getName() != null && !s.getName().isBlank()) {
+                    return s.getName().trim();
+                }
+                if (s.getCode() != null && !s.getCode().isBlank()) {
+                    return s.getCode().trim();
+                }
+            }
+        }
+        Long ctxStoreId = StoreContext.getStoreIdOrNull();
+        if (ctxStoreId != null && !ctxStoreId.equals(storeId)) {
+            return resolveStoreDisplayName(ctxStoreId);
+        }
+        return getSettingValue("store_name").orElse("Boutique");
+    }
+
     @Transactional(readOnly = true)
     public Map<String, String> getTelegramSettingsForStore(Long storeId) {
         Map<String, String> m = new HashMap<>();

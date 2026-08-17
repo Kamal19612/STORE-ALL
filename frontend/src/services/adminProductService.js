@@ -62,6 +62,18 @@ const adminProductService = {
     await api.delete(`${prefix}/products/${id}`);
   },
 
+  bulkDeleteProducts: async (ids, managerStoreId) => {
+    const prefix = getManagerApiPrefix(managerStoreId);
+    const response = await api.post(`${prefix}/products/bulk-delete`, { ids });
+    return response.data;
+  },
+
+  bulkSetActive: async (ids, active, managerStoreId) => {
+    const prefix = getManagerApiPrefix(managerStoreId);
+    const response = await api.post(`${prefix}/products/bulk-status`, { ids, active });
+    return response.data;
+  },
+
   deleteAllProducts: async (managerStoreId) => {
     const prefix = getManagerApiPrefix(managerStoreId);
     const response = await api.delete(`${prefix}/products`);

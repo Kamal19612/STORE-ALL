@@ -30,6 +30,7 @@ public class NotificationOutboxService {
                                       NotificationOutbox.EventType eventType,
                                       Long orderId,
                                       String orderNumber,
+                                      Long storeId,
                                       Map<String, Object> payload) {
         String payloadJson = null;
         try {
@@ -44,6 +45,7 @@ public class NotificationOutboxService {
             .channel(channel)
             .eventType(eventType)
             .status(NotificationOutbox.Status.PENDING)
+            .storeId(storeId)
             .orderId(orderId)
             .orderNumber(orderNumber == null ? "" : orderNumber)
             .payloadJson(payloadJson)

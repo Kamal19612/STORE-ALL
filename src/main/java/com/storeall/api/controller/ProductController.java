@@ -20,9 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 import com.storeall.api.dto.ProductResponse;
 import com.storeall.api.entity.Category;
 import com.storeall.api.entity.Product;
+import com.storeall.api.service.CatalogSyncService;
 import com.storeall.api.service.CategoryService;
 import com.storeall.api.service.ProductPdfService;
 import com.storeall.api.service.ProductService;
+import com.storeall.api.tenant.StoreContext;
 
 /**
  * Contrôleur REST public pour le catalogue (Produits et Catégories). Accessible
@@ -41,6 +43,9 @@ public class ProductController {
 
     @Autowired
     private CategoryService categoryService;
+
+    @Autowired
+    private CatalogSyncService catalogSyncService;
 
     /**
      * GET /api/categories : Liste toutes les catégories actives.
@@ -96,6 +101,17 @@ public class ProductController {
     public ResponseEntity<List<ProductResponse>> getTopProducts(
             @RequestParam(defaultValue = "10") int limit) {
         return ResponseEntity.ok(productService.getTopOrderedProducts(limit));
+    }
+
+    /**
+     * GET /api/public/catalog/sync : révision légère du catalogue (poll vitrine silencieux).
+     */
+    @GetMapping("/public/catalog/sync")
+    public ResponseEntity<java.util.Map<String, Object>> getCatalogSync() {
+        Long storeId = StoreContext.getStoreIdOrNull();
+        return ResponseEntity.ok(java.util.Map.of(
+                "storeId", storeId == null ? 0L : storeId,
+                "revision", catalogSyncService.currentForContext()));
     }
 
     /**

@@ -133,7 +133,8 @@ export function useNotifications(role) {
             : data.deliveryType === "PROGRAMMER"
               ? "🕐 Programmée"
               : "";
-        const orderTitle = isPickup ? "🏪 Retrait en boutique" : "🛒 Nouvelle commande";
+        const storeLabel = data.storeName ? ` — ${data.storeName}` : "";
+        const orderTitle = (isPickup ? "🏪 Retrait en boutique" : "🛒 Nouvelle commande") + storeLabel;
 
         const customizationLines = formatItemCustomizations(data.itemCustomizations);
         const baseLine = `${orderTitle} #${data.orderNumber}\n${data.customerName}${typeLabel ? " · " + typeLabel : ""}`;
@@ -145,9 +146,7 @@ export function useNotifications(role) {
 
         toast.info(toastMessage, { autoClose: 12000, style: { whiteSpace: "pre-line" } });
 
-        // Notification système uniquement si l'onglet est en arrière-plan
-        // (évite le doublon avec le Web Push qui arrive aussi du backend)
-        if (document.hidden) {
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
           const bodyBase = `#${data.orderNumber} — ${data.customerName}${typeLabel ? "\n" + typeLabel : ""}`;
           sendBrowserNotification(orderTitle, {
             body: customizationLines ? `${bodyBase}\n\n${customizationLines}` : bodyBase,
@@ -167,16 +166,18 @@ export function useNotifications(role) {
           data.deliveryType === "EXPRESS" ? "⚡ Express" :
           data.deliveryType === "PROGRAMMER" ? "🕐 Programmée" : "";
 
+        const storeLabel = data.storeName ? ` — ${data.storeName}` : "";
+        const deliveryTitle = `🚚 Nouvelle livraison${storeLabel}`;
+
         playNotificationSound("delivery");
 
         toast.success(
-          `🚚 Nouvelle livraison disponible !\n#${data.orderNumber}${typeLabel ? " · " + typeLabel : ""}`,
+          `${deliveryTitle} !\n#${data.orderNumber}${typeLabel ? " · " + typeLabel : ""}`,
           { autoClose: 12000, style: { whiteSpace: "pre-line" } }
         );
 
-        // Notification système uniquement si l'onglet est en arrière-plan
-        if (document.hidden) {
-          sendBrowserNotification("🚚 Nouvelle livraison disponible", {
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+          sendBrowserNotification(deliveryTitle, {
             body: `Commande #${data.orderNumber}${typeLabel ? " · " + typeLabel : ""}`,
             tag: `delivery-${data.orderNumber}`,
             requireInteraction: true,
@@ -204,12 +205,21 @@ export function useNotifications(role) {
                   ? (isPickup ? "récupérée" : "livrée")
                   : String(data.status || "").toLowerCase();
 
+        const storeLabel = data.storeName ? ` — ${data.storeName}` : "";
+
         toast.info(
-          `📦 Statut mis à jour : #${data.orderNumber} → ${statusLabel}`,
+          `📦 Statut mis à jour${storeLabel} : #${data.orderNumber} → ${statusLabel}`,
           { autoClose: 6000 }
         );
 
         window.dispatchEvent(new CustomEvent("sse:order_status", { detail: data }));
+      } catch (_) {}
+    });
+
+    es.addEventListener("catalog_changed", (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        window.dispatchEvent(new CustomEvent("sse:catalog_changed", { detail: data }));
       } catch (_) {}
     });
 
@@ -252,7 +262,7 @@ export function useNotifications(role) {
  * Permet à une page enfant de s'abonner aux événements SSE
  * sans créer de nouvelle connexion.
  *
- * @param {"new_order" | "new_delivery"} eventType
+ * @param {"new_order" | "new_delivery" | "order_status" | "catalog_changed"} eventType
  * @param {Function} callback  - appelé avec `detail` de l'événement
  */
 export function useSseEvent(eventType, callback) {

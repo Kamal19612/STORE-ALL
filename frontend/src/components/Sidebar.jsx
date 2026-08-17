@@ -22,6 +22,8 @@ import {
   LayoutGrid,
   UserPlus,
   Building2,
+  FileType2,
+  Table2,
 } from "lucide-react";
 import { useTheme } from "../context/ThemeContext";
 import { BRAND_NAME, BRAND_LOGO_SRC } from "../config/branding";
@@ -80,6 +82,11 @@ export default function Sidebar({ user, logout, isMobileOpen, onMobileClose }) {
         text: "Produits",
       });
       items.push({
+        path: "/admin/super/product-types",
+        icon: FileType2,
+        text: "Types produits",
+      });
+      items.push({
         path: "/admin/super/managers",
         icon: UserPlus,
         text: "Managers",
@@ -88,6 +95,11 @@ export default function Sidebar({ user, logout, isMobileOpen, onMobileClose }) {
         path: "/admin/super/store-new",
         icon: Building2,
         text: "Boutiques",
+      });
+      items.push({
+        path: "/admin/super/mirror-sheet",
+        icon: Table2,
+        text: "Miroir Google Sheets",
       });
       items.push({
         path: "/admin/super/settings",

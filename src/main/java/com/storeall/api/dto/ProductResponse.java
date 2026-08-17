@@ -43,4 +43,10 @@ public class ProductResponse {
 
     /** Admin uniquement : nom du fichier modèle pour affichage. */
     private String templatePdfName;
+
+    /** Type de produit (plateforme). */
+    private Long productTypeId;
+    private String productTypeCode;
+    private String productTypeName;
+    private String productTypeKind;
 }

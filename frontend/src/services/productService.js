@@ -63,6 +63,11 @@ const productService = {
     const response = await api.get("/categories");
     return response.data;
   },
+
+  getCatalogSync: async () => {
+    const response = await api.get("/public/catalog/sync");
+    return response.data;
+  },
 };
 
 export default productService;

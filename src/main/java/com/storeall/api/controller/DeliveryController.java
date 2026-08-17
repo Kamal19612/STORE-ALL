@@ -55,12 +55,31 @@ public class DeliveryController {
     @GetMapping("/history")
     public ResponseEntity<Page<Order>> getMyDeliveryHistory(
             @org.springframework.data.web.PageableDefault(
-                    sort = "updatedAt",
+                    sort = "deliveredAt",
                     direction = org.springframework.data.domain.Sort.Direction.DESC
             ) Pageable pageable,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String deliveredAfter,
             org.springframework.security.core.Authentication authentication) {
         String username = authentication.getName();
-        return ResponseEntity.ok(orderService.getMyDeliveryHistory(username, pageable));
+        java.time.LocalDateTime since = parseDeliveredAfter(deliveredAfter);
+        return ResponseEntity.ok(orderService.getMyDeliveryHistory(username, since, pageable));
+    }
+
+    private static java.time.LocalDateTime parseDeliveredAfter(String deliveredAfter) {
+        if (deliveredAfter == null || deliveredAfter.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.LocalDateTime.parse(deliveredAfter.trim());
+        } catch (Exception e) {
+            try {
+                return java.time.Instant.parse(deliveredAfter.trim())
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .toLocalDateTime();
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
     }
 
     /**

@@ -190,7 +190,22 @@ public class AdminSupervisionService {
 
     @Transactional
     public int deleteAllProductsForStore(Long storeId) {
-        return productService.deleteAllProductsForStoreId(storeId);
+        Object count = clearStoreCatalog(storeId).get("deletedCount");
+        return count instanceof Integer i ? i : Integer.parseInt(String.valueOf(count));
+    }
+
+    /**
+     * Vide le catalogue d'une boutique et coupe la synchro Sheets si besoin.
+     * @return deletedCount + sheetSyncDisabled + storeId
+     */
+    public Map<String, Object> clearStoreCatalog(Long storeId) {
+        int count = productService.deleteAllProductsForStoreId(storeId);
+        boolean sheetSyncDisabled = googleSheetsService.disableAutoSyncAfterCatalogClear(storeId);
+        Map<String, Object> body = new HashMap<>();
+        body.put("deletedCount", count);
+        body.put("sheetSyncDisabled", sheetSyncDisabled);
+        body.put("storeId", storeId);
+        return body;
     }
 
     @Transactional

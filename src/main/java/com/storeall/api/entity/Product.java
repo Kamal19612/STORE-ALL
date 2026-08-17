@@ -145,7 +145,16 @@ public class Product {
     private boolean purchaseAllowed = true;
 
     /**
-     * Chemin relatif du PDF modèle (stockage privé, ex: products-pdf/{uuid}.pdf).
+     * Type de produit (standard ou personnalisé AcroForm).
+     * Obligatoire après seed / migration ; nullable le temps du backfill Hibernate.
+     */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "product_type_id")
+    private ProductType productType;
+
+    /**
+     * Chemin relatif du PDF modèle produit (STANDARD uniquement, optionnel).
+     * Pour {@link ProductTypeKind#CUSTOM}, le formulaire AcroForm vient du type.
      */
     @Column(name = "template_pdf_url", length = 2048)
     private String templatePdfUrl;

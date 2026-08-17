@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { apkMimePlugin } from "./vite-plugin-apk-mime.js";
 
 // Ports : frontend/.env — FRONTEND_DEV_PORT, FRONTEND_PREVIEW_PORT, BACKEND_PORT (repli SERVER_PORT).
 
@@ -65,7 +66,7 @@ export default defineConfig(({ mode }) => {
   const proxyDev = resolveHmrConfig(env, devPort);
 
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), apkMimePlugin()],
     resolve: {
       dedupe: ["react", "react-dom"],
     },

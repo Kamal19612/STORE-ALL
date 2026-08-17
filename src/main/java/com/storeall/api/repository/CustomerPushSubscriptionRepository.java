@@ -15,8 +15,13 @@ import java.util.Optional;
 public interface CustomerPushSubscriptionRepository extends JpaRepository<CustomerPushSubscription, Long> {
     Optional<CustomerPushSubscription> findByEndpoint(String endpoint);
     List<CustomerPushSubscription> findByOrderNumber(String orderNumber);
+    List<CustomerPushSubscription> findByOrderNumberAndStoreId(String orderNumber, Long storeId);
 
     @Modifying
     @Query("DELETE FROM CustomerPushSubscription c WHERE c.orderNumber IN :nums")
     void deleteByOrderNumberIn(@Param("nums") Collection<String> nums);
+
+    @Modifying
+    @Query("DELETE FROM CustomerPushSubscription c WHERE c.storeId = :storeId")
+    void deleteByStoreId(@Param("storeId") Long storeId);
 }

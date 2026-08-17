@@ -6,7 +6,9 @@
 
 import { getExplicitStoreCode } from "../services/store/storeContext";
 
-const VAPID_PUBLIC_KEY = "BFgwMeEPKmjceqgeKQqezk_yyf_FLa7LTW7eul_0HnSMfPfPFnKwH-fSGjxCUU5cmiCAdIvqlTJkSGUBkhPgFCw";
+const VAPID_PUBLIC_KEY =
+  import.meta.env.VITE_WEBPUSH_VAPID_PUBLIC_KEY ||
+  "BFgwMeEPKmjceqgeKQqezk_yyf_FLa7LTW7eul_0HnSMfPfPFnKwH-fSGjxCUU5cmiCAdIvqlTJkSGUBkhPgFCw";
 
 function urlBase64ToUint8Array(base64String) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);

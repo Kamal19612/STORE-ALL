@@ -4,6 +4,7 @@ import useAuthStore from "../store/authStore";
 import { Menu, Bell, BellOff } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import { useNotifications } from "../hooks/useNotifications";
+import { useSilentCatalogSync } from "../hooks/useSilentCatalogSync";
 import { requestNotificationPermission } from "../hooks/useBrowserNotifications";
 import { subscribeToPush } from "../hooks/usePushSubscription";
 
@@ -53,6 +54,7 @@ const AdminLayout = () => {
 
   // Notifications temps réel : toast + notif système à chaque nouvelle commande
   useNotifications("admin");
+  useSilentCatalogSync();
 
   if (user?.role === "SUPER_ADMIN") {
     const p = location.pathname;

@@ -16,6 +16,16 @@ describe("resolveProductImageUrl", () => {
     expect(resolveProductImageUrl("uploads/photo.jpg")).toBe("/uploads/photo.jpg");
   });
 
+  it("conserve les URLs blob de prévisualisation locale", () => {
+    const blob = "blob:http://localhost:5176/11111111-2222-3333-4444-555555555555";
+    expect(resolveProductImageUrl(blob)).toBe(blob);
+  });
+
+  it("conserve les data URLs", () => {
+    const data = "data:image/png;base64,abc";
+    expect(resolveProductImageUrl(data)).toBe(data);
+  });
+
   it("conserve les URLs https externes", () => {
     expect(resolveProductImageUrl("https://cdn.example.com/a.png")).toBe(
       "https://cdn.example.com/a.png",

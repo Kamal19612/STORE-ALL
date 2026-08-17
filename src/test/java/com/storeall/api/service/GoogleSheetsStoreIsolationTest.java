@@ -3,6 +3,8 @@ package com.storeall.api.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -11,6 +13,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -91,5 +94,21 @@ class GoogleSheetsStoreIsolationTest {
         } finally {
             StoreContext.clear();
         }
+    }
+
+    @Test
+    void disableAutoSyncAfterCatalogClear_writesScopedFalseWhenSyncImplicitlyOn() {
+        when(appSettingRepository.findByKeyAndStoreId("google_sheet_sync_enabled", 1L))
+                .thenReturn(Optional.empty());
+        when(appSettingRepository.findByKeyAndStoreIsNull("google_sheet_sync_enabled"))
+                .thenReturn(Optional.empty());
+        when(appSettingRepository.save(any(AppSetting.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertTrue(googleSheetsService.disableAutoSyncAfterCatalogClear(1L));
+
+        ArgumentCaptor<AppSetting> captor = ArgumentCaptor.forClass(AppSetting.class);
+        verify(appSettingRepository).save(captor.capture());
+        assertEquals("google_sheet_sync_enabled", captor.getValue().getKey());
+        assertEquals("false", captor.getValue().getValue());
     }
 }

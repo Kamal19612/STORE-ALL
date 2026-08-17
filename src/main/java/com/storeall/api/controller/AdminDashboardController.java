@@ -34,13 +34,15 @@ public class AdminDashboardController {
     }
 
     /**
-     * POST /api/admin/dashboard/reset-stats Réinitialise les statistiques
-     * (Supprime toutes les commandes). Réservé au SUPER_ADMIN.
+     * POST /api/manager/{storeId}/dashboard/reset-stats
+     * Réinitialise les statistiques de la boutique du path uniquement
+     * (supprime ses commandes, pas celles des autres boutiques). Réservé au SUPER_ADMIN.
      */
     @org.springframework.web.bind.annotation.PostMapping("/reset-stats")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    public ResponseEntity<?> resetStats() {
-        dashboardService.resetStatistics();
-        return ResponseEntity.ok().body("{\"message\": \"Statistiques réinitialisées avec succès\"}");
+    public ResponseEntity<?> resetStats(@PathVariable Long storeId) {
+        int deleted = dashboardService.resetStatistics(storeId);
+        return ResponseEntity.ok().body(
+                "{\"message\": \"Statistiques réinitialisées avec succès\", \"deletedOrders\": " + deleted + "}");
     }
 }

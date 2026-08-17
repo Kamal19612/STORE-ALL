@@ -50,6 +50,11 @@ export function resolveProductImageUrl(url) {
   }
   let u = unwrapImageProxyUrl(String(url).trim());
 
+  // Prévisualisation locale (input file) : ne pas traiter comme un chemin /uploads.
+  if (u.startsWith("blob:") || u.startsWith("data:")) {
+    return u;
+  }
+
   if (
     (u.startsWith("http://127.0.0.1") || u.startsWith("http://localhost")) &&
     u.includes("/uploads/")

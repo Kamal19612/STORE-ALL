@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -33,6 +34,7 @@ import com.storeall.api.repository.ProductRepository;
 import com.storeall.api.repository.PushSubscriptionRepository;
 import com.storeall.api.repository.SliderRepository;
 import com.storeall.api.repository.StoreRepository;
+import com.storeall.api.repository.StoreProductTypeRepository;
 import com.storeall.api.repository.UserRepository;
 import com.storeall.api.tenant.TenantProperties;
 import com.storeall.api.vitrine.VitrineConfigJson;
@@ -59,6 +61,13 @@ public class StoreService {
     private final DeliveryDeviceTokenRepository deliveryDeviceTokenRepository;
     private final UserRepository userRepository;
     private final TenantProperties tenantProperties;
+    private final ProductTypeService productTypeService;
+    private final StoreProductTypeRepository storeProductTypeRepository;
+
+    /** Coupure du cycle GoogleSheetsService ↔ StoreService ↔ ProductMirrorSheetsService. */
+    @Lazy
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProductMirrorSheetsService productMirrorSheetsService;
 
     /**
      * Export CSV (même colonnes que l’import) — UTF-8 avec BOM côté appelant si besoin.
@@ -274,10 +283,28 @@ public class StoreService {
                 .vitrineConfig(vitrineConfigJson)
                 .build();
         Store saved = storeRepository.save(s);
+        productTypeService.ensureStandardAssignedToStore(saved.getId());
         if (saved.getTelegramId() != null && !saved.getTelegramId().isBlank()) {
             clearStoreTelegramChatSettingShadow(saved.getId());
         }
+        tryProvisionMirrorSheet(saved);
         return StoreInfoResponse.fromEntity(saved);
+    }
+
+    private void tryProvisionMirrorSheet(Store saved) {
+        if (saved == null || saved.getId() == null || productMirrorSheetsService == null) {
+            return;
+        }
+        try {
+            productMirrorSheetsService.createMirrorSpreadsheet(saved.getId());
+            log.info("[store] Miroir Sheet créé pour boutique id={} code={}", saved.getId(), saved.getCode());
+        } catch (Exception e) {
+            log.warn(
+                "[store] Miroir Sheet non créé automatiquement pour id={} (credentials Google ?). "
+                    + "Le manager pourra l’activer dans les paramètres. cause={}",
+                saved.getId(),
+                e.toString());
+        }
     }
 
     private static String normalizeStoreCode(String raw) {
@@ -372,7 +399,8 @@ public class StoreService {
             throw new IllegalArgumentException(
                     "Impossible de supprimer la boutique par défaut (tenant.default-store-code = " + def.trim() + ").");
         }
-        List<Order> orders = orderRepository.findByStore_Id(storeId);
+        // Charger les lignes pour que la cascade JPA Order → OrderItem s'applique correctement.
+        List<Order> orders = orderRepository.findAllByStoreIdWithItems(storeId);
         if (!orders.isEmpty()) {
             List<Long> orderIds = orders.stream().map(Order::getId).toList();
             List<String> orderNumbers = orders.stream()
@@ -387,6 +415,8 @@ public class StoreService {
             deliveryAssignmentRepository.deleteByOrder_IdIn(orderIds);
             orderRepository.deleteAll(orders);
         }
+        // Couvre les order_items orphelins / réfs croisées avant DELETE products (FK order_items.product_id).
+        productRepository.deleteOrderItemsForStoreProducts(storeId);
         productRepository.deleteByStore_Id(storeId);
         categoryRepository.deleteByStore_Id(storeId);
         sliderRepository.deleteByStore_Id(storeId);
@@ -394,6 +424,7 @@ public class StoreService {
         pushSubscriptionRepository.deleteByUser_Store_Id(storeId);
         deliveryDeviceTokenRepository.deleteByUser_Store_Id(storeId);
         userRepository.deleteByStore_Id(storeId);
+        storeProductTypeRepository.deleteByStore_Id(storeId);
         storeRepository.deleteById(storeId);
     }
 

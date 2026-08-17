@@ -2,6 +2,7 @@ package com.storeall.api.controller;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -18,19 +19,25 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+
+import jakarta.validation.Valid;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.storeall.api.dto.ProductBulkActionRequest;
 import com.storeall.api.dto.ProductRequest;
 import com.storeall.api.dto.ProductResponse;
 import com.storeall.api.service.FileStorageService;
+import com.storeall.api.service.GoogleSheetsService;
 import com.storeall.api.service.ProductPdfService;
 import com.storeall.api.service.ProductService;
+import com.storeall.api.tenant.StoreContext;
 
 /**
  * CRUD produits pour l'espace manager : {@code /api/manager/{storeId}/products}.
@@ -44,6 +51,9 @@ public class AdminProductController {
 
     @Autowired
     private ProductService productService;
+
+    @Autowired
+    private GoogleSheetsService googleSheetsService;
 
     @Autowired
     private FileStorageService fileStorageService;
@@ -147,15 +157,46 @@ public class AdminProductController {
     }
 
     /**
+     * POST /api/manager/{storeId}/products/bulk-delete : suppression groupée.
+     */
+    @PostMapping("/bulk-delete")
+    public ResponseEntity<Map<String, Object>> bulkDeleteProducts(@Valid @RequestBody ProductBulkActionRequest request) {
+        int count = productService.bulkDeleteProducts(request.getIds());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("message", "Suppression groupée terminée");
+        body.put("deletedCount", count);
+        return ResponseEntity.ok(body);
+    }
+
+    /**
+     * POST /api/manager/{storeId}/products/bulk-status : activer ou archiver en masse.
+     */
+    @PostMapping("/bulk-status")
+    public ResponseEntity<Map<String, Object>> bulkSetProductStatus(@Valid @RequestBody ProductBulkActionRequest request) {
+        if (request.getActive() == null) {
+            throw new IllegalArgumentException("Le champ « active » est requis (true = activer, false = archiver).");
+        }
+        int count = productService.bulkSetActiveStatus(request.getIds(), request.getActive());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("message", request.getActive() ? "Produits activés" : "Produits archivés");
+        body.put("updatedCount", count);
+        return ResponseEntity.ok(body);
+    }
+
+    /**
      * DELETE /api/manager/{storeId}/products : vide le catalogue de la boutique courante uniquement.
+     * Coupe aussi la synchro auto Google Sheets pour que les produits ne réapparaissent pas ~1 min plus tard.
      */
     @DeleteMapping
     public ResponseEntity<Map<String, Object>> deleteAllProducts() {
+        Long storeId = StoreContext.getStoreIdOrNull();
         int count = productService.deleteAllProductsForCurrentStore();
-        return ResponseEntity.ok(Map.of(
-                "message", "Catalogue vidé avec succès",
-                "deletedCount", count
-        ));
+        boolean sheetSyncDisabled = googleSheetsService.disableAutoSyncAfterCatalogClear(storeId);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("message", "Catalogue vidé avec succès");
+        body.put("deletedCount", count);
+        body.put("sheetSyncDisabled", sheetSyncDisabled);
+        return ResponseEntity.ok(body);
     }
 
     private List<String> buildSecondaryImageUrls(List<MultipartFile> secondaryImageFiles) throws IOException {

@@ -25,11 +25,14 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import com.storeall.api.entity.Order;
 import com.storeall.api.entity.OrderItem;
+import com.storeall.api.entity.Product;
 import com.storeall.api.entity.Store;
 import com.storeall.api.repository.AppSettingRepository;
 import com.storeall.api.repository.OrderRepository;
 import com.storeall.api.repository.StoreRepository;
+import com.storeall.api.util.MediaUrlUtils;
 import com.storeall.api.util.PdfFieldValuesFormatter;
+import com.storeall.api.util.PublicSiteUrlResolver;
 import com.storeall.api.service.AppSettingService.ResolvedTelegramChatId;
 import com.storeall.api.service.AppSettingService.TelegramChatIdSource;
 import com.storeall.api.telegram.TelegramCallbackData;
@@ -39,6 +42,10 @@ public class TelegramService {
 
     private static final Logger log = LoggerFactory.getLogger(TelegramService.class);
     private static final String TELEGRAM_API = "https://api.telegram.org/bot";
+    /** Caption Telegram max (sendPhoto / InputMedia). */
+    private static final int TELEGRAM_CAPTION_MAX = 1024;
+    /** Album Telegram max photos. */
+    private static final int TELEGRAM_MEDIA_GROUP_MAX = 10;
 
     @Value("${app.telegram.bot-token:}")
     private String botToken;
@@ -60,6 +67,12 @@ public class TelegramService {
 
     @Autowired
     private OrderRepository orderRepository;
+
+    @Autowired(required = false)
+    private PublicSiteUrlResolver publicSiteUrlResolver;
+
+    /** Image produit résolue pour Telegram (URL HTTPS publique). */
+    private record ProductTelegramImage(String url, String productName, int quantity, String lineCaption) {}
 
     record TelegramConfig(String token, String chatId, Source source) {
         enum Source { RESOLVED, ENV }
@@ -449,7 +462,167 @@ public class TelegramService {
             chatDetail.map(ResolvedTelegramChatId::source).orElse(TelegramChatIdSource.NONE),
             maskChatIdSuffix(cfg.chatId()));
         String message = buildNewOrderMessage(order, currency, storeId);
-        sendMessageWithButtons(cfg, message, storeId, order.getId(), order.getOrderNumber());
+        List<ProductTelegramImage> images = collectOrderProductImages(order, currency);
+        sendNewOrderWithMedia(cfg, message, images, storeId, order.getId(), order.getOrderNumber());
+    }
+
+    /**
+     * Phase 1+2 : photo unique (caption + boutons) ou album + message récap avec boutons.
+     * Fallback texte si aucune image / échec Telegram.
+     */
+    private void sendNewOrderWithMedia(
+            TelegramConfig cfg,
+            String message,
+            List<ProductTelegramImage> images,
+            Long storeId,
+            Long orderId,
+            String orderNumber) {
+        if (images == null || images.isEmpty()) {
+            sendMessageWithButtons(cfg, message, storeId, orderId, orderNumber);
+            return;
+        }
+
+        if (images.size() == 1) {
+            ProductTelegramImage img = images.get(0);
+            try {
+                if (message.length() <= TELEGRAM_CAPTION_MAX) {
+                    postSendPhotoWithButtons(cfg, img.url(), message, storeId, orderId, orderNumber);
+                } else {
+                    // Caption courte sur la photo, détail + boutons en message texte.
+                    postSendPhoto(cfg, img.url(),
+                        truncateTelegramHtml(escapeHtml(img.lineCaption()), TELEGRAM_CAPTION_MAX));
+                    sendMessageWithButtons(cfg, message, storeId, orderId, orderNumber);
+                }
+                log.info("[NOTIF] channel=TELEGRAM order={} status=SUCCESS media=photo", orderNumber);
+                return;
+            } catch (Exception e) {
+                log.warn("[telegram] sendPhoto échoué order={} — fallback texte: {}", orderNumber, e.toString());
+                sendMessageWithButtons(cfg, message, storeId, orderId, orderNumber);
+                return;
+            }
+        }
+
+        // Phase 2 : album (jusqu'à 10) puis récap avec boutons.
+        try {
+            postSendMediaGroup(cfg, images);
+            log.info("[NOTIF] channel=TELEGRAM order={} status=SUCCESS media=album count={}",
+                orderNumber, Math.min(images.size(), TELEGRAM_MEDIA_GROUP_MAX));
+        } catch (Exception e) {
+            log.warn("[telegram] sendMediaGroup échoué order={} — tentative photo seule: {}",
+                orderNumber, e.toString());
+            try {
+                ProductTelegramImage first = images.get(0);
+                postSendPhoto(cfg, first.url(),
+                    truncateTelegramHtml(escapeHtml(first.lineCaption()), TELEGRAM_CAPTION_MAX));
+            } catch (Exception e2) {
+                log.warn("[telegram] sendPhoto fallback échoué order={}: {}", orderNumber, e2.toString());
+            }
+        }
+        String recap = "🖼 <i>Photos des produits ci-dessus</i>\n\n" + message;
+        sendMessageWithButtons(cfg, recap, storeId, orderId, orderNumber);
+    }
+
+    private List<ProductTelegramImage> collectOrderProductImages(Order order, String currency) {
+        List<ProductTelegramImage> out = new ArrayList<>();
+        if (order == null || order.getItems() == null) {
+            return out;
+        }
+        String cur = currency != null ? currency : "FCFA";
+        for (OrderItem item : order.getItems()) {
+            if (item == null || item.getProduct() == null) {
+                continue;
+            }
+            Product product = item.getProduct();
+            String absolute = resolveAbsoluteImageUrl(product.getMainImage());
+            if (absolute == null || absolute.isBlank()) {
+                continue;
+            }
+            String name = product.getName() != null ? product.getName() : "Produit";
+            int qty = item.getQuantity() != null ? item.getQuantity() : 1;
+            String price = item.getTotalPrice() != null ? item.getTotalPrice().toPlainString() : "";
+            String line = "• " + qty + "x " + name
+                + (price.isBlank() ? "" : (" — " + price + " " + cur));
+            out.add(new ProductTelegramImage(absolute, name, qty, line));
+            if (out.size() >= TELEGRAM_MEDIA_GROUP_MAX) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Convertit {@code /uploads/...} ou URL relative en URL HTTPS publique pour Telegram.
+     */
+    private String resolveAbsoluteImageUrl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = MediaUrlUtils.normalizeImageUrl(raw.trim());
+        if (normalized == null || normalized.isBlank() || normalized.startsWith("data:")) {
+            return null;
+        }
+        if (normalized.startsWith("https://")) {
+            return normalized;
+        }
+        // http:// local / non-HTTPS : Telegram refuse souvent → tenter conversion en https si host public
+        if (normalized.startsWith("http://")) {
+            if (normalized.contains("127.0.0.1") || normalized.contains("localhost")) {
+                int i = normalized.indexOf("/uploads/");
+                if (i >= 0) {
+                    normalized = normalized.substring(i);
+                } else {
+                    return null;
+                }
+            } else {
+                return "https://" + normalized.substring("http://".length());
+            }
+        }
+        if (!normalized.startsWith("/")) {
+            normalized = "/" + normalized;
+        }
+        String base = resolvePublicBaseUrl();
+        if (base == null || base.isBlank()) {
+            log.debug("[telegram] public_base_url absent — image relative ignorée: {}", normalized);
+            return null;
+        }
+        return base + normalized;
+    }
+
+    private String resolvePublicBaseUrl() {
+        if (publicSiteUrlResolver != null) {
+            String fromResolver = publicSiteUrlResolver.resolveFrontendBaseUrl();
+            if (fromResolver != null && !fromResolver.isBlank()) {
+                return fromResolver.replaceAll("/+$", "");
+            }
+        }
+        if (publicBaseUrl != null && !publicBaseUrl.isBlank()) {
+            return publicBaseUrl.trim().replaceAll("/+$", "");
+        }
+        if (appSettingService != null) {
+            return appSettingService.getSettingValueForStore(null, "public_base_url")
+                .map(String::trim)
+                .map(v -> v.replaceAll("/+$", ""))
+                .filter(v -> !v.isBlank())
+                .orElse("");
+        }
+        return "";
+    }
+
+    /** Tronque du HTML Telegram en essayant de ne pas couper au milieu d'une balise. */
+    private static String truncateTelegramHtml(String html, int max) {
+        if (html == null) {
+            return "";
+        }
+        if (html.length() <= max) {
+            return html;
+        }
+        String cut = html.substring(0, max - 1);
+        int lastLt = cut.lastIndexOf('<');
+        int lastGt = cut.lastIndexOf('>');
+        if (lastLt > lastGt) {
+            cut = cut.substring(0, lastLt);
+        }
+        return cut + "…";
     }
 
     private Long resolveOrderStoreId(Order order) {
@@ -532,6 +705,90 @@ public class TelegramService {
         restTemplate.postForObject(url, request, String.class);
     }
 
+    private Map<String, Object> buildOrderActionKeyboard(Long storeId, Long orderId) {
+        String confirmData = storeId != null
+            ? TelegramCallbackData.encodeConfirm(storeId, orderId)
+            : ("confirm_" + orderId);
+        String cancelData = storeId != null
+            ? TelegramCallbackData.encodeCancel(storeId, orderId)
+            : ("cancel_" + orderId);
+        return Map.of(
+            "inline_keyboard", List.of(
+                List.of(
+                    Map.of("text", "✅ VALIDER", "callback_data", confirmData),
+                    Map.of("text", "❌ ANNULER", "callback_data", cancelData)
+                )
+            )
+        );
+    }
+
+    private void postSendPhotoWithButtons(
+            TelegramConfig cfg,
+            String photoUrl,
+            String captionHtml,
+            Long storeId,
+            Long orderId,
+            String orderNumber) {
+        String url = TELEGRAM_API + cfg.token() + "/sendPhoto";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("chat_id", cfg.chatId());
+        body.put("photo", photoUrl);
+        body.put("caption", captionHtml);
+        body.put("parse_mode", "HTML");
+        body.put("reply_markup", buildOrderActionKeyboard(storeId, orderId));
+
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
+        restTemplate.postForObject(url, request, String.class);
+    }
+
+    private void postSendPhoto(TelegramConfig cfg, String photoUrl, String captionHtml) {
+        String url = TELEGRAM_API + cfg.token() + "/sendPhoto";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("chat_id", cfg.chatId());
+        body.put("photo", photoUrl);
+        if (captionHtml != null && !captionHtml.isBlank()) {
+            body.put("caption", captionHtml);
+            body.put("parse_mode", "HTML");
+        }
+
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
+        restTemplate.postForObject(url, request, String.class);
+    }
+
+    private void postSendMediaGroup(TelegramConfig cfg, List<ProductTelegramImage> images) {
+        String url = TELEGRAM_API + cfg.token() + "/sendMediaGroup";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        List<Map<String, Object>> media = new ArrayList<>();
+        int limit = Math.min(images.size(), TELEGRAM_MEDIA_GROUP_MAX);
+        for (int i = 0; i < limit; i++) {
+            ProductTelegramImage img = images.get(i);
+            Map<String, Object> item = new HashMap<>();
+            item.put("type", "photo");
+            item.put("media", img.url());
+            String caption = truncateTelegramHtml(escapeHtml(img.lineCaption()), TELEGRAM_CAPTION_MAX);
+            if (!caption.isBlank()) {
+                item.put("caption", caption);
+                item.put("parse_mode", "HTML");
+            }
+            media.add(item);
+        }
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("chat_id", cfg.chatId());
+        body.put("media", media);
+
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
+        restTemplate.postForObject(url, request, String.class);
+    }
+
     // --- Répondre à un clic de bouton (retire le spinner Telegram) ---
 
     public void answerCallbackQuery(String callbackQueryId, String text) {
@@ -568,26 +825,48 @@ public class TelegramService {
     }
 
     public void editMessageAfterAction(Long chatIdLong, Integer messageId, String newText, Long storeId) {
+        editMessageAfterAction(chatIdLong, messageId, newText, storeId, false);
+    }
+
+    /**
+     * Met à jour le message après VALIDER/ANNULER.
+     * {@code captionMessage=true} pour les notifications {@code sendPhoto} (boutons sur la photo).
+     */
+    public void editMessageAfterAction(
+            Long chatIdLong,
+            Integer messageId,
+            String newText,
+            Long storeId,
+            boolean captionMessage) {
         try {
             String effectiveToken = botTokenForStore(storeId);
-            String url = TELEGRAM_API + effectiveToken + "/editMessageText";
+            String endpoint = captionMessage ? "/editMessageCaption" : "/editMessageText";
+            String url = TELEGRAM_API + effectiveToken + endpoint;
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
 
             Map<String, Object> body = new HashMap<>();
             body.put("chat_id", chatIdLong);
             body.put("message_id", messageId);
-            body.put("text", newText);
+            if (captionMessage) {
+                body.put("caption", newText);
+            } else {
+                body.put("text", newText);
+            }
             body.put("parse_mode", "HTML");
+            // Retire les boutons inline après action
+            body.put("reply_markup", Map.of("inline_keyboard", List.of()));
 
             HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
             restTemplate.postForObject(url, request, String.class);
         } catch (HttpStatusCodeException e) {
             HttpStatusCode status = e.getStatusCode();
             String responseBody = e.getResponseBodyAsString();
-            log.warn("Échec editMessageText (status {}): {}", status.value(), responseBody);
+            log.warn("Échec {} (status {}): {}",
+                captionMessage ? "editMessageCaption" : "editMessageText",
+                status.value(), responseBody);
         } catch (Exception e) {
-            log.warn("Échec editMessageText : {}", e.getMessage());
+            log.warn("Échec editMessageAfterAction : {}", e.getMessage());
         }
     }
 

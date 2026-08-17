@@ -47,6 +47,9 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 
     java.util.List<Product> findByActiveTrueAndStoreId(Long storeId);
 
+    @Query("SELECT p FROM Product p WHERE p.externalId IS NULL OR TRIM(p.externalId) = ''")
+    List<Product> findAllMissingExternalId();
+
     /**
      * Trouve les produits d'une catégorie spécifique.
      */
@@ -141,4 +144,8 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
     void deleteByStore_Id(@Param("storeId") Long storeId);
 
     long countByStore_Id(Long storeId);
+
+    long countByProductType_Id(Long productTypeId);
+
+    long countByStore_IdAndProductType_Id(Long storeId, Long productTypeId);
 }

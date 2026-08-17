@@ -203,6 +203,12 @@ public class Order {
     private LocalDateTime updatedAt;
 
     /**
+     * Date/heure de livraison effective (fixée à la validation livreur, non modifiée ensuite).
+     */
+    @Column(name = "delivered_at")
+    private LocalDateTime deliveredAt;
+
+    /**
      * Enumération des statuts possibles d'une commande.
      */
     public enum Status {

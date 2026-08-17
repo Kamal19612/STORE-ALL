@@ -445,6 +445,9 @@ public class OrderService {
         // IMPORTANT: ne pas mettre tous les canaux dans le même try/catch.
         // Un échec WebPush/SSE ne doit pas empêcher Telegram/FCM.
         final String ord = savedOrder.getOrderNumber();
+        final Long storeId = storeIdOf(savedOrder);
+        final String storeName = appSettingService.resolveStoreDisplayName(storeId);
+        notifData.put("storeName", storeName);
 
         // Outbox: enregistre les notifications externes (retry) avant exécution.
         // SSE reste best-effort (temps réel) et n'est pas dans l'outbox.
@@ -453,6 +456,7 @@ public class OrderService {
             NotificationOutbox.EventType.NEW_ORDER_ADMIN,
             savedOrder.getId(),
             ord,
+            storeId,
             Map.of()
         );
         var outTelegram = notificationOutboxService.enqueue(
@@ -460,6 +464,7 @@ public class OrderService {
             NotificationOutbox.EventType.NEW_ORDER_ADMIN,
             savedOrder.getId(),
             ord,
+            storeId,
             Map.of()
         );
         NotificationOutbox outFcmAdmin = null;
@@ -469,6 +474,7 @@ public class OrderService {
                 NotificationOutbox.EventType.NEW_ORDER_ADMIN,
                 savedOrder.getId(),
                 ord,
+                storeId,
                 Map.of()
             );
         }
@@ -477,6 +483,7 @@ public class OrderService {
             () -> notificationService.notifyAdmins("new_order", notifData));
 
         final boolean pickupOrder = savedOrder.isPickup();
+        final String webPushTitle = adminNewOrderTitle(pickupOrder, storeName);
         final String webPushBody;
         {
             String body = "#" + ord + " — " + savedOrder.getCustomerName()
@@ -488,7 +495,7 @@ public class OrderService {
         }
         var rWebPushAdmin = notificationRunner.executeNotification(NotificationChannel.WEBPUSH, ord,
             () -> webPushService.notifyAdmins(
-                pickupOrder ? "🏪 Retrait en boutique" : "🛒 Nouvelle commande",
+                webPushTitle,
                 webPushBody,
                 "order-" + ord
             ));
@@ -537,10 +544,7 @@ public class OrderService {
 
         // Dynamic Settings with Fallback (boutique de la commande, pas seulement le tenant HTTP)
         Long storeId = order.getStore() != null ? order.getStore().getId() : StoreContext.getStoreIdOrNull();
-        String storeName = appSettingService.getSettingValueForStore(storeId, "store_name")
-                .orElse(order.getStore() != null && order.getStore().getName() != null
-                        ? order.getStore().getName()
-                        : (appProperties.getStoreName() != null ? appProperties.getStoreName() : "STORE"));
+        String storeName = appSettingService.resolveStoreDisplayName(storeId);
         String currency = appProperties.getCurrency() != null ? appProperties.getCurrency() : "FCFA";
         String whatsappNumber = appSettingService.getSettingValueForStore(storeId, "whatsapp_number")
                 .orElse(appProperties.getWhatsappNumber());
@@ -623,11 +627,10 @@ public class OrderService {
     @Transactional(readOnly = true)
     public String generateStatusNotificationLink(Long orderId) {
         Order order = getOrderById(orderId);
+        Long storeId = storeIdOf(order);
 
-        // Dynamic Settings with Fallback
-        String storeName = appSettingService.getSettingValue("store_name")
-                .orElse(appProperties.getStoreName() != null ? appProperties.getStoreName() : "SUCRE STORE");
-        String storePhone = appSettingService.getSettingValue("contact_phone")
+        String storeName = appSettingService.resolveStoreDisplayName(storeId);
+        String storePhone = appSettingService.getSettingValueForStore(storeId, "contact_phone")
                 .orElse(appProperties.getStorePhone() != null ? appProperties.getStorePhone() : "");
 
         StringBuilder message = new StringBuilder();
@@ -647,9 +650,56 @@ public class OrderService {
         }
     }
 
-    private String resolveStoreDisplayName() {
-        return appSettingService.getSettingValue("store_name")
-            .orElse(appProperties.getStoreName() != null ? appProperties.getStoreName() : "STORE");
+    private String buildCustomerPushTitle(Order order, Order.Status status, boolean pickup) {
+        String storeName = appSettingService.resolveStoreDisplayName(storeIdOf(order));
+        String base = switch (status) {
+            case CONFIRMED -> "✅ Commande confirmée";
+            case DELIVERED -> pickup ? "✅ Commande récupérée" : "✅ Commande livrée";
+            case REJECTED -> "❌ Commande rejetée";
+            case CANCELLED -> "❌ Commande annulée";
+            default -> "Mise à jour commande";
+        };
+        return base + " — " + storeName;
+    }
+
+    private String buildCustomerPushBody(Order order, Order.Status status) {
+        String storeName = appSettingService.resolveStoreDisplayName(storeIdOf(order));
+        boolean pickup = order.isPickup();
+        return switch (status) {
+            case CONFIRMED -> pickup
+                ? storeName + " : votre commande #" + order.getOrderNumber() + " est confirmée. Venez en boutique avec votre code"
+                    + (order.getConfirmationCode() != null ? " (" + order.getConfirmationCode() + ")" : "") + "."
+                : storeName + " : votre commande #" + order.getOrderNumber() + " a été confirmée et est en cours de préparation.";
+            case DELIVERED -> pickup
+                ? storeName + " : votre commande #" + order.getOrderNumber() + " a été récupérée en boutique. Merci !"
+                : storeName + " : votre commande #" + order.getOrderNumber() + " a été livrée. Merci !";
+            case REJECTED -> storeName + " : votre commande #" + order.getOrderNumber() + " a été rejetée.";
+            case CANCELLED -> storeName + " : votre commande #" + order.getOrderNumber() + " a été annulée.";
+            default -> storeName + " : votre commande #" + order.getOrderNumber() + " a été mise à jour.";
+        };
+    }
+
+    private static String adminNewOrderTitle(boolean pickup, String storeName) {
+        String base = pickup ? "🏪 Retrait en boutique" : "🛒 Nouvelle commande";
+        return storeName != null && !storeName.isBlank() ? base + " — " + storeName : base;
+    }
+
+    private Map<String, Object> buildOrderStatusNotifData(
+            Order order,
+            String actorUsername,
+            String actorRole,
+            String fulfillmentType) {
+        Map<String, Object> statusData = new HashMap<>();
+        statusData.put("id", order.getId());
+        statusData.put("orderNumber", order.getOrderNumber());
+        statusData.put("status", order.getStatus().name());
+        statusData.put("actorUsername", actorUsername == null ? "" : actorUsername);
+        statusData.put("actorRole", actorRole == null ? "" : actorRole);
+        statusData.put("fulfillmentType", fulfillmentType != null
+            ? fulfillmentType
+            : (order.getFulfillmentType() != null ? order.getFulfillmentType().name() : "DELIVERY"));
+        statusData.put("storeName", appSettingService.resolveStoreDisplayName(storeIdOf(order)));
+        return statusData;
     }
 
     private String statusLabelFor(Order order) {
@@ -711,32 +761,6 @@ public class OrderService {
             default ->
                 message.append("Nous vous tiendrons informé de l'évolution de votre commande.");
         }
-    }
-
-    private String buildCustomerPushTitle(Order.Status status, boolean pickup) {
-        return switch (status) {
-            case CONFIRMED -> "✅ Commande confirmée";
-            case DELIVERED -> pickup ? "✅ Commande récupérée" : "✅ Commande livrée";
-            case REJECTED -> "❌ Commande rejetée";
-            case CANCELLED -> "❌ Commande annulée";
-            default -> "Mise à jour commande";
-        };
-    }
-
-    private String buildCustomerPushBody(Order order, Order.Status status) {
-        boolean pickup = order.isPickup();
-        return switch (status) {
-            case CONFIRMED -> pickup
-                ? "Votre commande #" + order.getOrderNumber() + " est confirmée. Venez en boutique avec votre code"
-                    + (order.getConfirmationCode() != null ? " (" + order.getConfirmationCode() + ")" : "") + "."
-                : "Votre commande #" + order.getOrderNumber() + " a été confirmée et est en cours de préparation.";
-            case DELIVERED -> pickup
-                ? "Votre commande #" + order.getOrderNumber() + " a été récupérée en boutique. Merci !"
-                : "Votre commande #" + order.getOrderNumber() + " a été livrée. Merci !";
-            case REJECTED -> "Votre commande #" + order.getOrderNumber() + " a été rejetée.";
-            case CANCELLED -> "Votre commande #" + order.getOrderNumber() + " a été annulée.";
-            default -> "Votre commande #" + order.getOrderNumber() + " a été mise à jour.";
-        };
     }
 
     // --- Méthodes Admin ---
@@ -812,16 +836,11 @@ public class OrderService {
             statusHistoryRepository.save(history);
 
             // Notification temps réel pour les admins (mise à jour statut)
-            // NOTE: Map.of() n'accepte pas les valeurs null (ex: action automatique / Telegram).
-            Map<String, Object> statusData = new java.util.HashMap<>();
-            statusData.put("id", savedOrder.getId());
-            statusData.put("orderNumber", savedOrder.getOrderNumber());
-            statusData.put("status", newStatus.name());
-            statusData.put("actorUsername", actorUsername == null ? "" : actorUsername);
-            statusData.put("actorRole", actorRole == null ? "" : actorRole);
-            statusData.put("fulfillmentType",
-                savedOrder.getFulfillmentType() != null ? savedOrder.getFulfillmentType().name() : "DELIVERY");
+            Map<String, Object> statusData = buildOrderStatusNotifData(
+                savedOrder, actorUsername, actorRole, null);
             final String ord = savedOrder.getOrderNumber();
+            final Long storeId = storeIdOf(savedOrder);
+            final String storeName = appSettingService.resolveStoreDisplayName(storeId);
             notificationRunner.executeNotification(NotificationChannel.SSE, ord,
                 () -> notificationService.notifyAdmins("order_status", statusData));
 
@@ -833,6 +852,7 @@ public class OrderService {
                     NotificationOutbox.EventType.ORDER_STATUS_ADMIN,
                     savedOrder.getId(),
                     ord,
+                    storeId,
                     Map.of("actorUsername", actor == null ? "" : actor)
                 );
                 var rFcmStatus = notificationRunner.executeNotification(NotificationChannel.FCM, ord,
@@ -846,13 +866,14 @@ public class OrderService {
 
             // Notification livreurs quand une commande livraison est confirmée (pas les retraits boutique)
             if (newStatus == Order.Status.CONFIRMED && savedOrder.isDelivery()) {
-                Map<String, Object> deliveryData = Map.of(
-                        "id", savedOrder.getId(),
-                        "orderNumber", savedOrder.getOrderNumber(),
-                        "customerAddress", savedOrder.getCustomerAddress() != null ? savedOrder.getCustomerAddress() : "",
-                        "deliveryType", savedOrder.getDeliveryType() != null ? savedOrder.getDeliveryType() : ""
-                );
+                Map<String, Object> deliveryData = new HashMap<>();
+                deliveryData.put("id", savedOrder.getId());
+                deliveryData.put("orderNumber", savedOrder.getOrderNumber());
+                deliveryData.put("customerAddress", savedOrder.getCustomerAddress() != null ? savedOrder.getCustomerAddress() : "");
+                deliveryData.put("deliveryType", savedOrder.getDeliveryType() != null ? savedOrder.getDeliveryType() : "");
+                deliveryData.put("storeName", storeName);
                 final String deliveryOrd = savedOrder.getOrderNumber();
+                final String deliveryTitle = "🚚 Nouvelle livraison — " + storeName;
 
                 notificationRunner.executeNotification(NotificationChannel.SSE, deliveryOrd,
                     () -> notificationService.notifyDeliveryAgents("new_delivery", deliveryData));
@@ -862,11 +883,12 @@ public class OrderService {
                     NotificationOutbox.EventType.NEW_DELIVERY,
                     savedOrder.getId(),
                     deliveryOrd,
+                    storeId,
                     Map.of()
                 );
                 var rWebPushDelivery = notificationRunner.executeNotification(NotificationChannel.WEBPUSH, deliveryOrd,
                     () -> webPushService.notifyDeliveryAgents(
-                        "🚚 Nouvelle livraison disponible",
+                        deliveryTitle,
                         "Commande #" + deliveryOrd,
                         "delivery-" + deliveryOrd
                     ));
@@ -882,6 +904,7 @@ public class OrderService {
                         NotificationOutbox.EventType.NEW_DELIVERY,
                         savedOrder.getId(),
                         deliveryOrd,
+                        storeId,
                         Map.of()
                     );
                     var rFcmDelivery = notificationRunner.executeNotification(NotificationChannel.FCM, deliveryOrd,
@@ -902,7 +925,7 @@ public class OrderService {
                 try {
                     webPushService.notifyCustomer(
                         savedOrder.getOrderNumber(),
-                        buildCustomerPushTitle(newStatus, savedOrder.isPickup()),
+                        buildCustomerPushTitle(savedOrder, newStatus, savedOrder.isPickup()),
                         buildCustomerPushBody(savedOrder, newStatus));
                 } catch (Exception e) {
                     log.warn("[NOTIF] channel=WEBPUSH order={} status=FAIL error={}",
@@ -1012,15 +1035,15 @@ public class OrderService {
      */
     public String generateWhatsAppNotificationLink(Long orderId, String phoneNumber) {
         Order order = getOrderById(orderId);
+        Long storeId = storeIdOf(order);
 
-        // Dynamic Settings with Fallback
-        String whatsappNumber = appSettingService.getSettingValue("whatsapp_number")
+        String whatsappNumber = appSettingService.getSettingValueForStore(storeId, "whatsapp_number")
                 .orElse(appProperties.getWhatsappNumber());
 
         String phoneInput = (phoneNumber != null && !phoneNumber.isBlank()) ? phoneNumber : order.getCustomerPhone();
         String phone = formatPhoneNumberForWhatsApp(phoneInput);
 
-        String storeName = resolveStoreDisplayName();
+        String storeName = appSettingService.resolveStoreDisplayName(storeId);
         StringBuilder message = new StringBuilder();
         message.append("Bonjour,\n\n");
         message.append("Votre commande N° ").append(order.getOrderNumber());
@@ -1272,13 +1295,7 @@ public class OrderService {
 
         try {
             String roleName = agent.getRole() != null ? agent.getRole().name() : "";
-            Map<String, Object> statusData = Map.of(
-                "id", saved.getId(),
-                "orderNumber", saved.getOrderNumber(),
-                "status", saved.getStatus().name(),
-                "actorUsername", username,
-                "actorRole", roleName
-            );
+            Map<String, Object> statusData = buildOrderStatusNotifData(saved, username, roleName, null);
             notificationService.notifyAdmins("order_status", statusData);
             if (fcmService != null) {
                 fcmService.notifyAdminsOrderStatus(saved, username);
@@ -1316,6 +1333,7 @@ public class OrderService {
         }
 
         order.setStatus(Order.Status.DELIVERED);
+        order.setDeliveredAt(java.time.LocalDateTime.now());
         Order saved = orderRepository.save(order);
 
         String actorUsername = null;
@@ -1337,20 +1355,15 @@ public class OrderService {
         statusHistoryRepository.save(history);
 
         try {
-            Map<String, Object> statusData = new java.util.HashMap<>();
-            statusData.put("id", saved.getId());
-            statusData.put("orderNumber", saved.getOrderNumber());
-            statusData.put("status", saved.getStatus().name());
-            statusData.put("actorUsername", actorUsername == null ? "" : actorUsername);
-            statusData.put("actorRole", actorRole == null ? "" : actorRole);
-            statusData.put("fulfillmentType", "PICKUP");
+            Map<String, Object> statusData = buildOrderStatusNotifData(
+                saved, actorUsername, actorRole, "PICKUP");
             notificationService.notifyAdmins("order_status", statusData);
             if (fcmService != null) {
                 fcmService.notifyAdminsOrderStatus(saved, actorUsername);
             }
             webPushService.notifyCustomer(
                 saved.getOrderNumber(),
-                buildCustomerPushTitle(Order.Status.DELIVERED, true),
+                buildCustomerPushTitle(saved, Order.Status.DELIVERED, true),
                 buildCustomerPushBody(saved, Order.Status.DELIVERED));
         } catch (Exception ignored) {}
 
@@ -1378,6 +1391,7 @@ public class OrderService {
         }
 
         order.setStatus(Order.Status.DELIVERED);
+        order.setDeliveredAt(java.time.LocalDateTime.now());
         Order saved = orderRepository.save(order);
 
         com.storeall.api.entity.User actor = userRepository.findByUsername(username).orElse(null);
@@ -1389,21 +1403,24 @@ public class OrderService {
         });
 
         try {
-            Map<String, Object> statusData = new java.util.HashMap<>();
-            statusData.put("id", saved.getId());
-            statusData.put("orderNumber", saved.getOrderNumber());
-            statusData.put("status", saved.getStatus().name());
-            statusData.put("actorUsername", username);
-            statusData.put("actorRole", actorRoleName);
-            statusData.put("fulfillmentType",
-                saved.getFulfillmentType() != null ? saved.getFulfillmentType().name() : "DELIVERY");
+            OrderStatusHistory history = OrderStatusHistory.builder()
+                    .order(saved)
+                    .status(Order.Status.DELIVERED)
+                    .actorUsername(username)
+                    .actorRole(actorRoleName)
+                    .build();
+            statusHistoryRepository.save(history);
+        } catch (Exception ignored) {}
+
+        try {
+            Map<String, Object> statusData = buildOrderStatusNotifData(saved, username, actorRoleName, null);
             notificationService.notifyAdmins("order_status", statusData);
             if (fcmService != null) {
                 fcmService.notifyAdminsOrderStatus(saved, username);
             }
             webPushService.notifyCustomer(
                 saved.getOrderNumber(),
-                buildCustomerPushTitle(Order.Status.DELIVERED, false),
+                buildCustomerPushTitle(saved, Order.Status.DELIVERED, false),
                 buildCustomerPushBody(saved, Order.Status.DELIVERED));
         } catch (Exception ignored) {}
 
@@ -1449,12 +1466,10 @@ public class OrderService {
         } catch (Exception ignored) {}
 
         try {
-            Map<String, Object> statusData = Map.of(
-                "id", saved.getId(),
-                "orderNumber", saved.getOrderNumber(),
-                "status", saved.getStatus().name(),
-                "note", reason != null ? reason : ""
-            );
+            Map<String, Object> statusData = buildOrderStatusNotifData(saved, username, "", null);
+            if (reason != null && !reason.isBlank()) {
+                statusData.put("note", reason);
+            }
             notificationService.notifyAdmins("order_status", statusData);
         } catch (Exception ignored) {}
 
@@ -1500,7 +1515,26 @@ public class OrderService {
      */
     @Transactional(readOnly = true)
     public org.springframework.data.domain.Page<Order> getMyDeliveryHistory(String username, org.springframework.data.domain.Pageable pageable) {
+        return getMyDeliveryHistory(username, null, pageable);
+    }
+
+    /**
+     * Historique des livraisons terminées par le livreur (optionnel : depuis {@code deliveredAfter}).
+     */
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<Order> getMyDeliveryHistory(
+            String username,
+            java.time.LocalDateTime deliveredAfter,
+            org.springframework.data.domain.Pageable pageable) {
         Long storeId = StoreContext.getStoreIdOrNull();
+        if (deliveredAfter != null) {
+            if (storeId == null) {
+                return orderRepository.findByDeliveryAgentUsernameAndStatusAndDeliveredAtGreaterThanEqualAndDeletedFalse(
+                        username, Order.Status.DELIVERED, deliveredAfter, pageable);
+            }
+            return orderRepository.findByDeliveryAgentUsernameAndStatusAndDeliveredAtGreaterThanEqualAndDeletedFalseAndStore_Id(
+                    username, Order.Status.DELIVERED, deliveredAfter, storeId, pageable);
+        }
         var delivered = java.util.List.of(Order.Status.DELIVERED);
         if (storeId == null) {
             return orderRepository.findByDeliveryAgentUsernameAndStatusInAndDeletedFalse(
@@ -1508,6 +1542,26 @@ public class OrderService {
         }
         return orderRepository.findByDeliveryAgentUsernameAndStatusInAndDeletedFalseAndStore_Id(
                 username, delivered, storeId, pageable);
+    }
+
+    /**
+     * Commandes livrées depuis une date (stats admin mobile).
+     */
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<Order> getDeliveredOrdersSince(
+            java.time.LocalDateTime since,
+            Long storeId,
+            org.springframework.data.domain.Pageable pageable) {
+        if (storeId == null) {
+            return orderRepository.findByDeletedFalseAndStatusAndDeliveredAtGreaterThanEqual(
+                    Order.Status.DELIVERED, since, pageable);
+        }
+        return orderRepository.findByDeletedFalseAndStatusAndDeliveredAtGreaterThanEqualAndStore_Id(
+                Order.Status.DELIVERED, since, storeId, pageable);
+    }
+
+    private static Long storeIdOf(Order order) {
+        return order != null && order.getStore() != null ? order.getStore().getId() : null;
     }
 
 }

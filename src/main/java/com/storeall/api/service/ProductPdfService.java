@@ -82,17 +82,19 @@ public class ProductPdfService {
     }
 
     public Resource loadTemplateForProduct(Product product) {
-        if (product.getTemplatePdfUrl() == null || product.getTemplatePdfUrl().isBlank()) {
+        String url = ProductService.effectiveTemplatePdfUrl(product);
+        if (url == null || url.isBlank()) {
             throw new RuntimeException("Aucun PDF modèle pour ce produit.");
         }
-        return privateFileStorageService.loadAsResource(product.getTemplatePdfUrl());
+        return privateFileStorageService.loadAsResource(url);
     }
 
     public Product findProductWithTemplateBySlug(String slug) {
         Long storeId = StoreContext.getStoreIdOrNull();
         Product product = productRepository.findBySlugAndStoreId(slug, storeId)
                 .orElseThrow(() -> new RuntimeException("Produit introuvable : " + slug));
-        if (product.getTemplatePdfUrl() == null || product.getTemplatePdfUrl().isBlank()) {
+        String url = ProductService.effectiveTemplatePdfUrl(product);
+        if (url == null || url.isBlank()) {
             throw new RuntimeException("Ce produit n'a pas de PDF personnalisable.");
         }
         return product;
@@ -103,7 +105,7 @@ public class ProductPdfService {
     }
 
     public String templateDisplayName(Product product) {
-        return privateFileStorageService.extractDisplayName(product.getTemplatePdfUrl());
+        return privateFileStorageService.extractDisplayName(ProductService.effectiveTemplatePdfUrl(product));
     }
 
     private byte[] downloadPdfBytes(String sourceUrl) {

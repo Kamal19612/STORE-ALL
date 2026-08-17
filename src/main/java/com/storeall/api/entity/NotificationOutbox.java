@@ -28,7 +28,8 @@ import lombok.NoArgsConstructor;
     name = "notification_outbox",
     indexes = {
         @Index(name = "idx_notif_outbox_status_next", columnList = "status,nextAttemptAt"),
-        @Index(name = "idx_notif_outbox_order", columnList = "orderNumber,orderId")
+        @Index(name = "idx_notif_outbox_order", columnList = "orderNumber,orderId"),
+        @Index(name = "idx_notif_outbox_store_id", columnList = "store_id")
     }
 )
 public class NotificationOutbox {
@@ -42,6 +43,13 @@ public class NotificationOutbox {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    /**
+     * Boutique propriétaire de la commande (dénormalisé pour cloisonnement / purge tenant).
+     * Nullable uniquement pour les lignes historiques avant backfill.
+     */
+    @Column(name = "store_id")
+    private Long storeId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)

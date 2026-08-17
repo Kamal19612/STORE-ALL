@@ -166,6 +166,23 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     Page<Order> findByDeliveryAgentUsernameAndStatusInAndDeletedFalseAndStore_Id(
         String username, List<Order.Status> statuses, Long storeId, Pageable pageable);
 
+    /** Livraisons terminées depuis une date (stats / historique mobile). */
+    @EntityGraph(attributePaths = {"store", "deliveryAgent"})
+    Page<Order> findByDeletedFalseAndStatusAndDeliveredAtGreaterThanEqual(
+        Order.Status status, java.time.LocalDateTime since, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"store", "deliveryAgent"})
+    Page<Order> findByDeletedFalseAndStatusAndDeliveredAtGreaterThanEqualAndStore_Id(
+        Order.Status status, java.time.LocalDateTime since, Long storeId, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"store", "deliveryAgent"})
+    Page<Order> findByDeliveryAgentUsernameAndStatusAndDeliveredAtGreaterThanEqualAndDeletedFalse(
+        String username, Order.Status status, java.time.LocalDateTime since, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"store", "deliveryAgent"})
+    Page<Order> findByDeliveryAgentUsernameAndStatusAndDeliveredAtGreaterThanEqualAndDeletedFalseAndStore_Id(
+        String username, Order.Status status, java.time.LocalDateTime since, Long storeId, Pageable pageable);
+
     /**
      * Export Google Sheets: toutes les commandes non supprimées.
      */

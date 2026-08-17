@@ -40,6 +40,14 @@ export default function ProductCarouselStrip({ products, plainBackground = false
       : [];
   const visible = useMemo(() => safeProducts.filter(Boolean), [safeProducts]);
 
+  useEffect(() => {
+    setSelectedProduct((current) => {
+      if (!current?.id) return current;
+      const fresh = visible.find((p) => p.id === current.id);
+      return fresh || current;
+    });
+  }, [visible]);
+
   const imageUrls = useMemo(() => {
     const urls = visible.map((p) => getProductMainImageSrc(p)).filter(Boolean);
     return [...new Set(urls)];

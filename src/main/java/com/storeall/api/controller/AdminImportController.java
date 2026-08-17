@@ -81,19 +81,24 @@ public class AdminImportController {
     public ResponseEntity<java.util.Map<String, String>> getSheetConfig() {
         Store ctx = StoreContext.get();
         String savedId = "";
+        boolean syncEnabled = true;
         if (ctx != null && ctx.getId() != null) {
             savedId = appSettingRepository.findByKeyAndStoreId("google_sheet_id", ctx.getId())
                     .map(com.storeall.api.entity.AppSetting::getValue)
                     .filter(v -> !v.isBlank())
                     .orElse("");
+            syncEnabled = googleSheetsService.isAutoSyncEnabledForStore(ctx.getId());
         } else {
             savedId = appSettingRepository.findByKeyAndStoreIsNull("google_sheet_id")
                     .map(com.storeall.api.entity.AppSetting::getValue)
                     .filter(v -> !v.isBlank())
                     .orElse(defaultSpreadsheetId != null ? defaultSpreadsheetId : "");
+            syncEnabled = googleSheetsService.isAutoSyncEnabledForStore(null);
         }
         java.util.Map<String, String> body = new java.util.LinkedHashMap<>();
         body.put("spreadsheetId", savedId);
+        body.put("syncEnabled", String.valueOf(syncEnabled));
+        body.put("hasSheet", String.valueOf(savedId != null && !savedId.isBlank()));
         googleSheetsService.getServiceAccountEmail()
                 .ifPresent(email -> body.put("serviceAccountEmail", email));
         return ResponseEntity.ok(body);

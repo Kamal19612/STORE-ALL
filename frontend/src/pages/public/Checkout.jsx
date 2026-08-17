@@ -48,7 +48,7 @@ publicApi.interceptors.request.use((config) => {
 
 const Checkout = () => {
   const { storeCode } = useParams();
-  const { vitrineTemplate } = useStorefrontBranding();
+  const { vitrineTemplate, displayName } = useStorefrontBranding();
   const isThemedCheckout = isCheckoutThemedVitrine(vitrineTemplate);
   const { items, clearCart, _hydrated } = useCartStore();
   const navigate = useNavigate();
@@ -628,7 +628,8 @@ const Checkout = () => {
             <span className="font-bold text-primary">
               #{orderSuccess.orderNumber}
             </span>{" "}
-            a été reçue.
+            a été reçue chez{" "}
+            <span className="font-bold text-primary">{displayName}</span>.
           </p>
 
           <div className="mt-8 bg-primary/10 p-6 rounded-2xl border border-primary/20">

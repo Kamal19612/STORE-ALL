@@ -81,11 +81,6 @@ const CartDrawer = ({ isOpen, onClose }) => {
                     <div className="flex justify-between items-start">
                       <h4 className="cart-drawer-item-name font-bold text-secondary text-sm line-clamp-2">
                         {item.name}
-                        {item.hasPdfCustomization ? (
-                          <span className="block text-[10px] font-semibold text-primary mt-0.5">
-                            Personnalisé (PDF)
-                          </span>
-                        ) : null}
                       </h4>
                       <button
                         type="button"

@@ -1,5 +1,5 @@
 import { useParams, useNavigate } from "react-router-dom";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { ArrowLeft, ShoppingCart, Check } from "lucide-react";
 import { toast } from "react-toastify";
 import productService from "../../services/productService";
@@ -12,6 +12,7 @@ import {
 import ProductImageCarousel from "../../components/product/ProductImageCarousel";
 import { useStorefrontHref } from "../../hooks/useStorefrontHref";
 import { getProductCopySections } from "../../utils/productCopy";
+import { useCatalogChanged } from "../../hooks/useSilentCatalogSync";
 
 const ProductDetail = () => {
   const { id } = useParams();
@@ -39,6 +40,19 @@ const ProductDetail = () => {
 
     fetchProduct();
   }, [id]);
+
+  const refreshProductSilently = useCallback(async () => {
+    if (!id) return;
+    try {
+      const data = await productService.getProductById(id);
+      setProduct(data);
+      setError(null);
+    } catch {
+      // produit retiré : on laisse l'écran actuel
+    }
+  }, [id]);
+
+  useCatalogChanged(refreshProductSilently);
 
   const requiresPdf = product ? needsPdfBeforeCart(product) : false;
   const isInCart = product && !requiresPdf && isProductInCart(product.id);

@@ -31,6 +31,14 @@ export default function AlibabaFeaturedSlider({ products, className = "" }) {
     return list.filter(Boolean);
   }, [products]);
 
+  useEffect(() => {
+    setSelectedProduct((current) => {
+      if (!current?.id) return current;
+      const fresh = visible.find((p) => p.id === current.id);
+      return fresh || current;
+    });
+  }, [visible]);
+
   const centerActiveSlide = useCallback(() => {
     const track = trackRef.current;
     const windowEl = windowRef.current;

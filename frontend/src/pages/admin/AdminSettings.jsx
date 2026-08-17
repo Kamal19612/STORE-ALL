@@ -10,6 +10,7 @@ import {
 } from "../../services/api";
 import { Save, Settings, CheckCircle, RefreshCw } from "lucide-react";
 import useAuthStore from "../../store/authStore";
+import MirrorSheetManagerLink from "../../components/admin/MirrorSheetManagerLink";
 import {
   clearSettingsDraft,
   loadSettingsDraft,
@@ -167,11 +168,11 @@ const AdminSettings = () => {
     <div className="p-3 sm:p-6">
       <h1 className="text-xl sm:text-2xl font-bold text-gray-800 dark:text-white mb-5 sm:mb-6 flex items-center gap-2">
         <Settings className="w-7 h-7 sm:w-8 sm:h-8 text-primary" />
-        {isManagerStoreSettings ? "Réseaux sociaux & divers" : "Paramètres de l'application"}
+        {isManagerStoreSettings ? "Paramètres boutique" : "Paramètres de l'application"}
       </h1>
 
       <div
-        className={`bg-white dark:bg-[#242021] rounded-lg shadow-md p-4 sm:p-6 ${isManagerStoreSettings ? "max-w-xl" : "max-w-4xl"}`}
+        className={`bg-white dark:bg-[#242021] rounded-lg shadow-md p-4 sm:p-6 ${isManagerStoreSettings ? "max-w-3xl" : "max-w-4xl"}`}
       >
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className={`grid gap-4 sm:gap-6 ${isManagerStoreSettings ? "" : "md:grid-cols-2"}`}>
@@ -409,6 +410,8 @@ const AdminSettings = () => {
             </div>
           </div>
 
+          <MirrorSheetManagerLink storeId={scopeStoreId} />
+
           {!isManagerStoreSettings && (
           <div className="mt-6 rounded-xl border border-emerald-200/80 dark:border-emerald-900/40 bg-emerald-50/40 dark:bg-emerald-950/25 p-4 sm:p-6 space-y-4">
             <h2 className={sectionTitleCls}>Google Sheets — catalogue produits</h2>
@@ -461,7 +464,7 @@ const AdminSettings = () => {
                   Synchro automatique activée
                 </label>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Si décoché, la tâche planifiée côté serveur ignore cette boutique (clé <code className="text-[10px]">google_sheet_sync_enabled=false</code>). Sinon, synchro automatique environ chaque minute (intervalle serveur&nbsp;: <code className="text-[10px]">google.sheets.sync-rate</code>).
+                  Si décoché, la tâche planifiée côté serveur ignore cette boutique (clé <code className="text-[10px]">google_sheet_sync_enabled=false</code>). Sinon, synchro automatique environ chaque minute (intervalle serveur&nbsp;: <code className="text-[10px]">google.sheets.sync-rate</code>). Un « Vider » du catalogue désactive aussi automatiquement cette option pour éviter que les produits réapparaissent.
                 </p>
               </div>
             </div>

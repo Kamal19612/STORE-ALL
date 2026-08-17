@@ -5,6 +5,7 @@ import { Menu, Bell, BellOff } from "lucide-react";
 import ManagerSidebar from "../components/ManagerSidebar";
 import { setActiveStoreCode } from "../services/store/storeContext";
 import { useNotifications } from "../hooks/useNotifications";
+import { useSilentCatalogSync } from "../hooks/useSilentCatalogSync";
 import { requestNotificationPermission } from "../hooks/useBrowserNotifications";
 import { subscribeToPush } from "../hooks/usePushSubscription";
 import { getManagerStoreInfo } from "../services/api";
@@ -55,6 +56,7 @@ const ManagerLayout = () => {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useNotifications("admin");
+  useSilentCatalogSync();
 
   const paramDecoded =
     storeCodeParam != null ? decodeURIComponent(storeCodeParam).trim() : "";

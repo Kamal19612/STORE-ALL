@@ -71,11 +71,6 @@ export function CartPanel({ onContinueShopping }) {
               <div className="flex justify-between items-start gap-2">
                 <h2 className="font-bold text-secondary text-sm md:text-base line-clamp-2">
                   {item.name}
-                  {item.hasPdfCustomization ? (
-                    <span className="block text-xs font-semibold text-primary mt-0.5">
-                      Personnalisé (PDF)
-                    </span>
-                  ) : null}
                 </h2>
                 <button
                   type="button"

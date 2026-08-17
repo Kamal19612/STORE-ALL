@@ -16,6 +16,7 @@ import com.storeall.api.entity.CustomerPushSubscription;
 import com.storeall.api.entity.PushSubscription;
 import com.storeall.api.entity.User;
 import com.storeall.api.repository.CustomerPushSubscriptionRepository;
+import com.storeall.api.repository.OrderRepository;
 import com.storeall.api.repository.PushSubscriptionRepository;
 import com.storeall.api.repository.UserRepository;
 import com.storeall.api.service.NotificationService;
@@ -36,6 +37,9 @@ public class NotificationController {
 
     @Autowired
     private CustomerPushSubscriptionRepository customerPushRepo;
+
+    @Autowired
+    private OrderRepository orderRepository;
 
     @Autowired
     private UserRepository userRepository;
@@ -120,15 +124,21 @@ public class NotificationController {
             return ResponseEntity.badRequest().build();
         }
 
+        Long storeId = orderRepository.findWithDetailsByOrderNumber(orderNumber)
+                .map(o -> o.getStore() != null ? o.getStore().getId() : null)
+                .orElse(null);
+
         customerPushRepo.findByEndpoint(endpoint).ifPresentOrElse(
             existing -> {
                 existing.setOrderNumber(orderNumber);
+                existing.setStoreId(storeId);
                 existing.setP256dh(keys.get("p256dh"));
                 existing.setAuth(keys.get("auth"));
                 customerPushRepo.save(existing);
             },
             () -> customerPushRepo.save(CustomerPushSubscription.builder()
                     .orderNumber(orderNumber)
+                    .storeId(storeId)
                     .endpoint(endpoint)
                     .p256dh(keys.get("p256dh"))
                     .auth(keys.get("auth"))

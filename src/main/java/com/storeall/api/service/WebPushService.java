@@ -66,10 +66,15 @@ public class WebPushService {
         }
         try {
             this.pushService = new PushService(vapidPublicKey, vapidPrivateKey, vapidSubject);
+            log.info("[NOTIF] channel=WEBPUSH status=READY");
         } catch (Exception e) {
             log.warn("[NOTIF] channel=WEBPUSH order= status=FAIL error=pushservice_init_failed details={}", e.toString());
             this.pushService = null;
         }
+    }
+
+    public boolean isReady() {
+        return pushService != null;
     }
 
     /**

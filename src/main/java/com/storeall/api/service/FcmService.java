@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import jakarta.annotation.PostConstruct;
+
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
@@ -32,11 +34,33 @@ public class FcmService {
 
     private final AppProperties appProperties;
     private final DeliveryDeviceTokenRepository tokenRepository;
+    private final AppSettingService appSettingService;
     private final AtomicBoolean initialized = new AtomicBoolean(false);
 
-    public FcmService(AppProperties appProperties, DeliveryDeviceTokenRepository tokenRepository) {
+    public FcmService(
+            AppProperties appProperties,
+            DeliveryDeviceTokenRepository tokenRepository,
+            AppSettingService appSettingService) {
         this.appProperties = appProperties;
         this.tokenRepository = tokenRepository;
+        this.appSettingService = appSettingService;
+    }
+
+    @PostConstruct
+    void warmUp() {
+        if (!appProperties.getDelivery().getFcm().isEnabled()) {
+            log.info("[NOTIF] channel=FCM status=DISABLED");
+            return;
+        }
+        if (ensureInitialized()) {
+            log.info("[NOTIF] channel=FCM status=READY");
+        } else {
+            log.warn("[NOTIF] channel=FCM status=NOT_READY (vérifiez FCM_SERVICE_ACCOUNT_PATH : JSON compte de service Admin, pas google-services.json)");
+        }
+    }
+
+    public boolean isReady() {
+        return initialized.get();
     }
 
     private boolean ensureInitialized() {
@@ -116,6 +140,9 @@ public class FcmService {
             return;
         }
 
+        String storeName = appSettingService.resolveStoreDisplayName(storeId);
+        String deliveryTitle = "🚚 Nouvelle livraison — " + storeName;
+
         for (DeliveryDeviceToken t : tokens) {
             try {
                 Message msg = Message.builder()
@@ -124,7 +151,7 @@ public class FcmService {
                         .setPriority(AndroidConfig.Priority.HIGH)
                         .build())
                     .setNotification(Notification.builder()
-                        .setTitle("Nouvelle livraison disponible")
+                        .setTitle(deliveryTitle)
                         .setBody("Commande #" + order.getOrderNumber())
                         .build())
                     .putAllData(Map.of(
@@ -164,6 +191,9 @@ public class FcmService {
             ? order.getFulfillmentType().name()
             : "DELIVERY";
         final String customizationSummary = PdfFieldValuesFormatter.compactSummary(order.getItems());
+        Long storeId = order.getStore() != null ? order.getStore().getId() : null;
+        String storeName = appSettingService.resolveStoreDisplayName(storeId);
+        String fcmTitle = (pickup ? "🏪 Retrait en boutique" : "🛒 Nouvelle commande") + " — " + storeName;
         String fcmBody = "#" + order.getOrderNumber() + " — " + order.getCustomerName()
             + (pickup ? " · Retrait" : " · Livraison");
         if (!customizationSummary.isBlank()) {
@@ -178,7 +208,7 @@ public class FcmService {
                         .setPriority(AndroidConfig.Priority.HIGH)
                         .build())
                     .setNotification(Notification.builder()
-                        .setTitle(pickup ? "🏪 Retrait en boutique" : "Nouvelle commande")
+                        .setTitle(fcmTitle)
                         .setBody(fcmBody)
                         .build())
                     .putAllData(Map.of(
@@ -204,6 +234,10 @@ public class FcmService {
         tokens.addAll(tokenRepository.findByUserRoleAndIsActiveTrue(User.Role.MANAGER));
         if (tokens.isEmpty()) return;
 
+        Long storeId = order.getStore() != null ? order.getStore().getId() : null;
+        String storeName = appSettingService.resolveStoreDisplayName(storeId);
+        String statusTitle = "📦 Statut mis à jour — " + storeName;
+
         for (DeliveryDeviceToken t : tokens) {
             try {
                 Message msg = Message.builder()
@@ -212,7 +246,7 @@ public class FcmService {
                         .setPriority(AndroidConfig.Priority.HIGH)
                         .build())
                     .setNotification(Notification.builder()
-                        .setTitle("Statut mis à jour")
+                        .setTitle(statusTitle)
                         .setBody("#" + order.getOrderNumber() + " → "
                             + (order.isPickup() && order.getStatus() == com.storeall.api.entity.Order.Status.DELIVERED
                                 ? "Récupérée"

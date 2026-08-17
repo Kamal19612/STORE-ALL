@@ -170,9 +170,15 @@ public class TelegramWebhookController {
 
             telegramService.answerCallbackQuery(callbackQueryId, emoji + " Commande " + label, effectiveStoreId);
 
-            String originalText = (String) message.get("text");
+            boolean isCaption = message.get("caption") != null;
+            String originalText = isCaption
+                ? (String) message.get("caption")
+                : (String) message.get("text");
+            if (originalText == null) {
+                originalText = "";
+            }
             String updatedText = originalText + "\n\n" + emoji + " <b>Commande " + label + "</b> par l'admin";
-            telegramService.editMessageAfterAction(chatIdLong, messageId, updatedText, effectiveStoreId);
+            telegramService.editMessageAfterAction(chatIdLong, messageId, updatedText, effectiveStoreId, isCaption);
 
             String whatsappLink = orderService.generateWhatsAppNotificationLink(orderId, null);
             telegramService.sendFollowUpWithWhatsApp(

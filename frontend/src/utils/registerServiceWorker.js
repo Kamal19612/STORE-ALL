@@ -2,12 +2,16 @@
 let registerPromise = null;
 
 /**
- * Enregistre le service worker push/PWA en production uniquement.
- * En dev Vite (ex. store.socialracine.com → :5176), l'enregistrement est ignoré :
- * HMR + double mount provoquent souvent un AbortError sans bénéfice réel.
+ * Enregistre le service worker push/PWA.
+ * En dev local (localhost) l'enregistrement est ignoré (HMR + StrictMode).
+ * En dev derrière reverse-proxy HTTPS (VITE_DEV_PUBLIC_ORIGIN), le SW est actif
+ * pour que Web Push et les notifications système mobile fonctionnent.
  */
 export function registerAppServiceWorker() {
-  if (import.meta.env.DEV) return null;
+  const publicOrigin = import.meta.env.VITE_DEV_PUBLIC_ORIGIN?.trim();
+  const forceSw =
+    import.meta.env.VITE_ENABLE_SERVICE_WORKER === "true" || Boolean(publicOrigin);
+  if (import.meta.env.DEV && !forceSw) return null;
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return null;
   if (registerPromise) return registerPromise;
 

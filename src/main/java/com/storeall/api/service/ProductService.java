@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -165,11 +166,33 @@ public class ProductService {
                 .hasPdfTemplate(hasPdfTemplate(product))
                 .requiresPdfForm(hasPdfTemplate(product))
                 .templatePdfName(productPdfService.templateDisplayName(product))
+                .productTypeId(product.getProductType() != null ? product.getProductType().getId() : null)
+                .productTypeCode(product.getProductType() != null ? product.getProductType().getCode() : null)
+                .productTypeName(product.getProductType() != null ? product.getProductType().getName() : null)
+                .productTypeKind(product.getProductType() != null && product.getProductType().getKind() != null
+                        ? product.getProductType().getKind().name()
+                        : null)
                 .build();
     }
 
+    /**
+     * PDF effectif : type CUSTOM → AcroForm du type ; sinon PDF du produit.
+     */
+    static String effectiveTemplatePdfUrl(Product product) {
+        if (product == null) {
+            return null;
+        }
+        if (product.getProductType() != null
+                && product.getProductType().isCustom()
+                && product.getProductType().hasAcroFormTemplate()) {
+            return product.getProductType().getTemplatePdfUrl();
+        }
+        return product.getTemplatePdfUrl();
+    }
+
     private static boolean hasPdfTemplate(Product product) {
-        return product.getTemplatePdfUrl() != null && !product.getTemplatePdfUrl().isBlank();
+        String url = effectiveTemplatePdfUrl(product);
+        return url != null && !url.isBlank();
     }
 
     /** PDF modèle présent → formulaire toujours exigé avant achat. */
@@ -236,6 +259,16 @@ public class ProductService {
     @Autowired
     private ProductPdfService productPdfService;
 
+    @Autowired
+    private ProductTypeService productTypeService;
+
+    @Autowired
+    @Lazy
+    private ProductMirrorSheetsService productMirrorSheetsService;
+
+    @Autowired
+    private CatalogSyncService catalogSyncService;
+
     /**
      * Crée un nouveau produit.
      */
@@ -243,26 +276,41 @@ public class ProductService {
     public ProductResponse createProduct(com.storeall.api.dto.ProductRequest request, String imageUrl,
             List<String> secondaryImageUrls, String templatePdfPath) {
         Long storeId = StoreContext.getStoreIdOrNull();
+        com.storeall.api.entity.ProductType productType = resolveProductTypeForWrite(storeId, request.getProductTypeId());
+
+        String resolvedTemplatePath = templatePdfPath;
+        if (productType.isCustom()) {
+            // Formulaire AcroForm porté par le type — pas de PDF produit autonome.
+            if (resolvedTemplatePath != null && !resolvedTemplatePath.isBlank()) {
+                productPdfService.deleteTemplateIfExists(resolvedTemplatePath);
+            }
+            resolvedTemplatePath = null;
+        }
 
         Product product = Product.builder()
                 .store(com.storeall.api.entity.Store.builder().id(storeId).build())
+                .productType(productType)
                 .name(request.getName())
                 .slug(request.getSlug())
                 .shortDescription(request.getShortDescription())
                 .description(request.getDescription())
+                .volumeWeight(request.getVolumeWeight())
                 .price(request.getPrice())
-                .oldPrice(request.getOldPrice())
                 .stock(request.getStock())
                 .active(request.isActive())
                 .purchaseAllowed(request.isPurchaseAllowed())
                 .mainImage(normalizeProductImageUrl(imageUrl))
                 .secondaryImages(secondaryImageUrls == null ? new ArrayList<>() : new ArrayList<>(secondaryImageUrls))
                 .category(resolveCategory(request))
-                .templatePdfUrl(templatePdfPath)
+                .templatePdfUrl(resolvedTemplatePath)
                 .build();
         syncRequiresPdfFormWithTemplate(product);
 
-        return mapToResponse(productRepository.save(product));
+        Product saved = productRepository.save(product);
+        saved = productMirrorSheetsService.ensureExternalId(saved);
+        productMirrorSheetsService.pushProductAsyncSafe(saved);
+        catalogSyncService.bumpCurrentStore();
+        return mapToResponse(saved);
     }
 
     /**
@@ -282,14 +330,29 @@ public class ProductService {
         product.setSlug(request.getSlug());
         product.setShortDescription(request.getShortDescription());
         product.setDescription(request.getDescription());
+        product.setVolumeWeight(request.getVolumeWeight());
         product.setPrice(request.getPrice());
-        product.setOldPrice(request.getOldPrice());
         product.setStock(request.getStock());
         product.setActive(request.isActive());
         product.setPurchaseAllowed(request.isPurchaseAllowed());
 
-        // PDF modèle
-        if (removeTemplatePdf) {
+        com.storeall.api.entity.ProductType productType = resolveProductTypeForWrite(
+                storeId,
+                request.getProductTypeId() != null
+                        ? request.getProductTypeId()
+                        : (product.getProductType() != null ? product.getProductType().getId() : null));
+        product.setProductType(productType);
+
+        // PDF modèle (STANDARD uniquement ; CUSTOM hérite du type)
+        if (productType.isCustom()) {
+            if (product.getTemplatePdfUrl() != null && !product.getTemplatePdfUrl().isBlank()) {
+                productPdfService.deleteTemplateIfExists(product.getTemplatePdfUrl());
+                product.setTemplatePdfUrl(null);
+            }
+            if (templatePdfPath != null && !templatePdfPath.isBlank()) {
+                productPdfService.deleteTemplateIfExists(templatePdfPath);
+            }
+        } else if (removeTemplatePdf) {
             productPdfService.deleteTemplateIfExists(product.getTemplatePdfUrl());
             product.setTemplatePdfUrl(null);
         } else if (templatePdfPath != null && !templatePdfPath.isBlank()) {
@@ -319,7 +382,11 @@ public class ProductService {
             product.setCategory(category);
         }
 
-        return mapToResponse(productRepository.save(product));
+        Product saved = productRepository.save(product);
+        saved = productMirrorSheetsService.ensureExternalId(saved);
+        productMirrorSheetsService.pushProductAsyncSafe(saved);
+        catalogSyncService.bumpCurrentStore();
+        return mapToResponse(saved);
     }
 
     /**
@@ -335,9 +402,70 @@ public class ProductService {
             throw new RuntimeException("Produit introuvable ID: " + id);
         }
 
+        String externalId = product.getExternalId();
         productRepository.deleteOrderItemsForProduct(id);
         productRepository.deleteById(id);
         log.info("Produit supprimé définitivement id={} storeId={}", id, storeId);
+        productMirrorSheetsService.removeProductAsyncSafe(storeId, externalId);
+        catalogSyncService.bump(storeId);
+    }
+
+    /**
+     * Suppression groupée de produits (boutique courante uniquement).
+     */
+    @Transactional
+    public int bulkDeleteProducts(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+        int deleted = 0;
+        for (Long id : ids) {
+            if (id == null) {
+                continue;
+            }
+            try {
+                deleteProduct(id);
+                deleted++;
+            } catch (RuntimeException ex) {
+                log.warn("Suppression groupée ignorée pour produit id={}: {}", id, ex.getMessage());
+            }
+        }
+        return deleted;
+    }
+
+    /**
+     * Active ou archive plusieurs produits (boutique courante uniquement).
+     */
+    @Transactional
+    public int bulkSetActiveStatus(List<Long> ids, boolean active) {
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+        Long storeId = StoreContext.getStoreIdOrNull();
+        int updated = 0;
+        for (Long id : ids) {
+            if (id == null) {
+                continue;
+            }
+            Product product = productRepository.findById(id).orElse(null);
+            if (product == null
+                    || product.getStore() == null
+                    || product.getStore().getId() == null
+                    || !product.getStore().getId().equals(storeId)) {
+                continue;
+            }
+            if (product.isActive() == active) {
+                continue;
+            }
+            product.setActive(active);
+            Product saved = productRepository.save(product);
+            productMirrorSheetsService.pushProductAsyncSafe(saved);
+            updated++;
+        }
+        if (updated > 0) {
+            catalogSyncService.bumpCurrentStore();
+        }
+        return updated;
     }
 
     /**
@@ -352,6 +480,7 @@ public class ProductService {
         int count = (int) productRepository.countByStore_Id(storeId);
         productRepository.deleteOrderItemsForStoreProducts(storeId);
         productRepository.deleteByStore_Id(storeId);
+        catalogSyncService.bump(storeId);
         return count;
     }
 
@@ -378,7 +507,23 @@ public class ProductService {
         // Supprimer les order_items référençant des produits (via requête native)
         productRepository.deleteAllOrderItemsReferences();
         productRepository.deleteAll();
+        catalogSyncService.bumpCurrentStore();
         return count;
+    }
+
+    /**
+     * Résout et valide le type de produit pour la boutique courante.
+     * Si productTypeId est null → type « standard » (rétrocompat import / anciens clients).
+     */
+    private com.storeall.api.entity.ProductType resolveProductTypeForWrite(Long storeId, Long productTypeId) {
+        if (storeId == null) {
+            throw new IllegalStateException("Aucune boutique en contexte");
+        }
+        Long typeId = productTypeId;
+        if (typeId == null) {
+            typeId = productTypeService.requireStandardType().getId();
+        }
+        return productTypeService.requireAssignedActiveType(storeId, typeId);
     }
 
     /**
@@ -427,6 +572,10 @@ public class ProductService {
      * Import Sheet/CSV : télécharge le PDF modèle depuis {@link ProductRequest#getTemplatePdfSourceUrl()}.
      */
     private void applyImportedTemplatePdfIfRequested(Product product, ProductRequest request) {
+        if (product.getProductType() != null && product.getProductType().isCustom()) {
+            // AcroForm porté par le type — ignorer PDF import au niveau produit.
+            return;
+        }
         String sourceUrl = request.getTemplatePdfSourceUrl();
         if (sourceUrl == null || sourceUrl.isBlank()) {
             return;
@@ -472,6 +621,11 @@ public class ProductService {
                 log.info("🔄 [IMPORT] Produit existant trouvé par ExternalId: {}", externalId);
                 Product existingProduct = existingByExternalId.get();
 
+                if (existingProduct.getProductType() == null) {
+                    existingProduct.setProductType(
+                            resolveProductTypeForWrite(storeId, request.getProductTypeId()));
+                }
+
                 existingProduct.setName(request.getName());
                 existingProduct.setShortDescription(request.getShortDescription());
                 existingProduct.setDescription(request.getDescription());
@@ -496,6 +650,7 @@ public class ProductService {
                 syncRequiresPdfFormWithTemplate(existingProduct);
                 Product saved = productRepository.save(existingProduct);
                 log.info("✅ [IMPORT] Produit mis à jour - ID: {}, Nom: {}, Active: {}", saved.getId(), saved.getName(), saved.isActive());
+                catalogSyncService.bumpCurrentStore();
                 ProductResponse response = mapToResponse(saved);
                 response.setCreated(false);
                 return response;
@@ -514,6 +669,11 @@ public class ProductService {
                         existingProduct.setExternalId(externalId.trim());
                     } else {
                         existingProduct.setExternalId(null);
+                    }
+
+                    if (existingProduct.getProductType() == null) {
+                        existingProduct.setProductType(
+                                resolveProductTypeForWrite(storeId, request.getProductTypeId()));
                     }
 
                     existingProduct.setName(request.getName());
@@ -537,6 +697,7 @@ public class ProductService {
                     syncRequiresPdfFormWithTemplate(existingProduct);
                     Product saved = productRepository.save(existingProduct);
                     log.info("✅ [IMPORT] Produit mis à jour via Slug - ID: {}, Nom: {}, Active: {}", saved.getId(), saved.getName(), saved.isActive());
+                    catalogSyncService.bumpCurrentStore();
                     ProductResponse response = mapToResponse(saved);
                     response.setCreated(false);
                     return response;
@@ -557,6 +718,7 @@ public class ProductService {
         Product product = new Product();
         Long storeId = StoreContext.getStoreIdOrNull();
         product.setStore(com.storeall.api.entity.Store.builder().id(storeId).build());
+        product.setProductType(resolveProductTypeForWrite(storeId, request.getProductTypeId()));
         product.setExternalId(
             externalId != null && !externalId.isBlank() ? externalId.trim() : null);
         product.setName(request.getName());
@@ -581,6 +743,7 @@ public class ProductService {
         Product saved = productRepository.save(product);
         log.info("✅ [IMPORT] Nouveau produit CRÉÉ - ID: {}, Nom: {}, Active: {}, Stock: {}",
             saved.getId(), saved.getName(), saved.isActive(), saved.getStock());
+        catalogSyncService.bumpCurrentStore();
         ProductResponse response = mapToResponse(saved);
         response.setCreated(true);
         return response;
@@ -618,6 +781,14 @@ public class ProductService {
 
         if (!importedExternalKeys.isEmpty()) {
             deactivateProductsNotInExternalIdSet(importedExternalKeys, summary);
+        }
+        Long storeId = StoreContext.getStoreIdOrNull();
+        if (storeId != null && productMirrorSheetsService.isMirrorEnabled(storeId)) {
+            try {
+                productMirrorSheetsService.pushAllProducts(storeId);
+            } catch (Exception e) {
+                log.warn("[mirror-sheet] push après CSV import échoué: {}", e.toString());
+            }
         }
         return summary;
     }
@@ -681,6 +852,9 @@ public class ProductService {
                 summary.incrementDeactivated();
                 log.info("Produit désactivé (absent de la source): {} (externalId={})", product.getName(), product.getExternalId());
             }
+        }
+        if (summary.getDeactivatedCount() > 0) {
+            catalogSyncService.bumpCurrentStore();
         }
     }
 

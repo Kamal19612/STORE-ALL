@@ -37,7 +37,12 @@ import com.google.api.client.json.JsonFactory;
 import com.google.api.client.json.gson.GsonFactory;
 import com.google.api.services.sheets.v4.Sheets;
 import com.google.api.services.sheets.v4.SheetsScopes;
+import com.google.api.services.sheets.v4.model.BatchUpdateSpreadsheetRequest;
 import com.google.api.services.sheets.v4.model.ClearValuesRequest;
+import com.google.api.services.sheets.v4.model.Sheet;
+import com.google.api.services.sheets.v4.model.SheetProperties;
+import com.google.api.services.sheets.v4.model.Spreadsheet;
+import com.google.api.services.sheets.v4.model.SpreadsheetProperties;
 import com.google.api.services.sheets.v4.model.UpdateValuesResponse;
 import com.google.api.services.sheets.v4.model.ValueRange;
 import com.google.auth.http.HttpCredentialsAdapter;
@@ -77,7 +82,9 @@ public class GoogleSheetsService {
     @Autowired
     private StoreRepository storeRepository;
 
+    /** @Lazy : coupe le cycle avec StoreService → ProductMirrorSheetsService → GoogleSheetsService. */
     @Autowired
+    @org.springframework.context.annotation.Lazy
     private StoreService storeService;
 
     @Autowired
@@ -231,10 +238,30 @@ public class GoogleSheetsService {
             if (googleConfig.getCredentialsFilePath() == null || googleConfig.getCredentialsFilePath().isBlank()) {
                 return Optional.empty();
             }
+            byte[] bytes;
             try (java.io.InputStream credentialsStream = openCredentialsStream()) {
-                GoogleCredentials credentials = GoogleCredentials.fromStream(credentialsStream);
+                bytes = credentialsStream.readAllBytes();
+            }
+            try {
+                GoogleCredentials credentials = GoogleCredentials.fromStream(new java.io.ByteArrayInputStream(bytes));
                 if (credentials instanceof com.google.auth.oauth2.ServiceAccountCredentials sac) {
-                    return Optional.of(sac.getClientEmail());
+                    String email = sac.getClientEmail();
+                    if (email != null && !email.isBlank()) {
+                        return Optional.of(email.trim());
+                    }
+                }
+            } catch (Exception ignored) {
+                // fallback JSON ci-dessous
+            }
+            // Fallback : lire client_email directement (évite les cas où le type credentials n'est pas SA)
+            String raw = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\"client_email\"\\s*:\\s*\"([^\"]+)\"")
+                    .matcher(raw);
+            if (m.find()) {
+                String email = m.group(1).trim();
+                if (!email.isBlank()) {
+                    return Optional.of(email);
                 }
             }
         } catch (Exception e) {
@@ -445,6 +472,46 @@ public class GoogleSheetsService {
                 .orElse(true);
     }
 
+    /** Exposé pour l’UI manager (avertissement avant suppression / vidage). */
+    public boolean isAutoSyncEnabledForStore(Long storeId) {
+        return isSheetSyncEnabledForStore(storeId);
+    }
+
+    /**
+     * Après un vidage volontaire du catalogue : coupe la synchro auto pour éviter que
+     * la tâche planifiée recrée les produits depuis Google Sheets (~1 min).
+     * Conserve {@code google_sheet_id} (réimport manuel toujours possible).
+     *
+     * @return {@code true} si la synchro était active (ou implicite) et a été désactivée
+     */
+    public boolean disableAutoSyncAfterCatalogClear(Long storeId) {
+        if (storeId == null) {
+            return false;
+        }
+        String sheetId = resolveProductSpreadsheetId(storeId, null);
+        boolean hadSheet = sheetId != null && !sheetId.isEmpty();
+        boolean wasEnabled = isSheetSyncEnabledForStore(storeId);
+        if (!hadSheet && !wasEnabled) {
+            return false;
+        }
+        // Toujours écrire un réglage scoped-boutique pour ne plus dépendre du défaut global (true).
+        AppSetting syncSetting = appSettingRepository.findByKeyAndStoreId("google_sheet_sync_enabled", storeId)
+                .orElseGet(() -> AppSetting.builder()
+                        .key("google_sheet_sync_enabled")
+                        .store(Store.builder().id(storeId).build())
+                        .description("Synchro auto Google Sheets produits (par boutique)")
+                        .build());
+        if ("false".equalsIgnoreCase(syncSetting.getValue())) {
+            return false;
+        }
+        syncSetting.setValue("false");
+        appSettingRepository.save(syncSetting);
+        log.info(
+            "[sheets] Synchro auto désactivée après vidage catalogue (storeId={}, hadSheet={}, wasEnabled={})",
+            storeId, hadSheet, wasEnabled);
+        return wasEnabled || hadSheet;
+    }
+
     private void persistSheetIdForStore(Long storeId, String normalizedSheetId, boolean explicitFromRequest) {
         if (storeId == null || normalizedSheetId == null || normalizedSheetId.isEmpty()) {
             return;
@@ -555,6 +622,53 @@ public class GoogleSheetsService {
             .update(spreadsheetId, range, body)
             .setValueInputOption("RAW")
             .execute();
+    }
+
+    /** Ajoute des lignes en bas de la plage (miroir produits). */
+    public void appendValues(String spreadsheetId, String range, List<List<Object>> values)
+            throws IOException, GeneralSecurityException {
+        Sheets service = getSheetsService();
+        ValueRange body = new ValueRange().setValues(values);
+        service.spreadsheets().values()
+            .append(spreadsheetId, range, body)
+            .setValueInputOption("RAW")
+            .setInsertDataOption("INSERT_ROWS")
+            .execute();
+    }
+
+    /** Crée un classeur avec un onglet nommé (compte de service = propriétaire). */
+    public Spreadsheet createSpreadsheet(String title, String sheetTitle)
+            throws IOException, GeneralSecurityException {
+        Sheets service = getSheetsService();
+        String tab = (sheetTitle == null || sheetTitle.isBlank()) ? "Miroir" : sheetTitle.trim();
+        Spreadsheet spreadsheet = new Spreadsheet()
+            .setProperties(new SpreadsheetProperties().setTitle(title))
+            .setSheets(List.of(new Sheet().setProperties(new SheetProperties().setTitle(tab))));
+        return service.spreadsheets().create(spreadsheet).execute();
+    }
+
+    public Integer findSheetIdByTitle(String spreadsheetId, String title)
+            throws IOException, GeneralSecurityException {
+        Sheets service = getSheetsService();
+        Spreadsheet spreadsheet = service.spreadsheets().get(spreadsheetId)
+            .setFields("sheets.properties")
+            .execute();
+        if (spreadsheet.getSheets() == null) {
+            return null;
+        }
+        String want = title == null ? "" : title.trim();
+        for (Sheet sheet : spreadsheet.getSheets()) {
+            if (sheet.getProperties() != null && want.equals(sheet.getProperties().getTitle())) {
+                return sheet.getProperties().getSheetId();
+            }
+        }
+        return null;
+    }
+
+    public void batchUpdate(String spreadsheetId, BatchUpdateSpreadsheetRequest request)
+            throws IOException, GeneralSecurityException {
+        Sheets service = getSheetsService();
+        service.spreadsheets().batchUpdate(spreadsheetId, request).execute();
     }
 
     /**

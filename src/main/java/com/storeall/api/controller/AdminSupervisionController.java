@@ -188,11 +188,9 @@ public class AdminSupervisionController {
     }
 
     private ResponseEntity<Map<String, Object>> clearStoreCatalogResponse(Long storeId) {
-        int deleted = supervisionService.deleteAllProductsForStore(storeId);
-        return ResponseEntity.ok(Map.of(
-                "message", "Catalogue de la boutique vidé",
-                "deletedCount", deleted,
-                "storeId", storeId));
+        Map<String, Object> result = supervisionService.clearStoreCatalog(storeId);
+        result.put("message", "Catalogue de la boutique vidé");
+        return ResponseEntity.ok(result);
     }
 
     /**

@@ -71,6 +71,11 @@ public class ProductRequest {
     private boolean requiresPdfForm = false;
 
     /**
+     * Type de produit (obligatoire). Doit être assigné à la boutique courante.
+     */
+    private Long productTypeId;
+
+    /**
      * En édition : supprimer le PDF modèle existant.
      */
     private boolean removeTemplatePdf = false;

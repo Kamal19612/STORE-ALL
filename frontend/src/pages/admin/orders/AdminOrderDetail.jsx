@@ -319,9 +319,12 @@ const AdminOrderDetail = () => {
                     {(item.filledPdfUrl || pdfSummary.length > 0) && (
                       <div className="rounded-lg border border-primary/20 bg-primary/5 dark:bg-primary/10 px-3 py-2.5 text-sm">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-gray-800 dark:text-white flex items-center gap-1.5">
+                          <span
+                            className="font-bold text-gray-800 dark:text-white flex items-center"
+                            aria-label="Personnalisation PDF"
+                            title="Personnalisation PDF"
+                          >
                             <FileText className="h-4 w-4 text-primary" />
-                            Personnalisation PDF
                           </span>
                           {item.filledPdfUrl ? (
                             <button

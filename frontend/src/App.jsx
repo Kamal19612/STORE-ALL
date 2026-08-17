@@ -67,6 +67,7 @@ const OrderFulfillment = lazyWithRetry(() => import("./pages/public/OrderFulfill
 const PaymentReturn = lazyWithRetry(() => import("./pages/public/PaymentReturn"));
 const PaymentWhatsAppBridge = lazyWithRetry(() => import("./pages/public/PaymentWhatsAppBridge"));
 const CartPage = lazyWithRetry(() => import("./pages/public/CartPage"));
+const LivreurInstallPage = lazyWithRetry(() => import("./pages/public/LivreurInstallPage"));
 const Login = lazyWithRetry(() => import("./pages/Login"));
 
 // Admin Pages
@@ -77,6 +78,9 @@ const AdminProductList = lazyWithRetry(
 );
 const AdminProductForm = lazyWithRetry(
   () => import("./pages/admin/products/AdminProductForm"),
+);
+const AdminProductNewPage = lazyWithRetry(
+  () => import("./pages/admin/products/AdminProductNewPage"),
 );
 const AdminOrderList = lazyWithRetry(
   () => import("./pages/admin/orders/AdminOrderList"),
@@ -92,7 +96,9 @@ const OrdersDiagnostic = lazyWithRetry(() => import("./pages/admin/OrdersDiagnos
 const SuperAdminOrders = lazyWithRetry(() => import("./pages/admin/super/SuperAdminOrders"));
 const SuperAdminProducts = lazyWithRetry(() => import("./pages/admin/super/SuperAdminProducts"));
 const SuperAdminManagers = lazyWithRetry(() => import("./pages/admin/super/SuperAdminManagers"));
+const SuperAdminProductTypes = lazyWithRetry(() => import("./pages/admin/super/SuperAdminProductTypes"));
 const SuperAdminSettings = lazyWithRetry(() => import("./pages/admin/super/SuperAdminSettings"));
+const SuperAdminMirrorSheet = lazyWithRetry(() => import("./pages/admin/super/SuperAdminMirrorSheet"));
 
 // Delivery Pages
 const DeliveryDashboard = lazyWithRetry(
@@ -181,7 +187,9 @@ function App() {
               <Route path="orders" element={<AdminOrderList />} />
               <Route path="orders/:id" element={<AdminOrderDetail />} />
               <Route path="products" element={<AdminProductList />} />
-              <Route path="products/new" element={<AdminProductForm />} />
+              <Route path="products/new" element={<AdminProductNewPage />} />
+              <Route path="products/new/single" element={<AdminProductForm />} />
+              <Route path="products/new/draft/:draftId" element={<AdminProductForm />} />
               <Route path="products/edit/:id" element={<AdminProductForm />} />
               <Route path="slider" element={<AdminSlider />} />
               <Route path="settings" element={<AdminSettings />} />
@@ -204,7 +212,9 @@ function App() {
               <Route path="orders" element={<AdminOrderList />} />
               <Route path="orders/:id" element={<AdminOrderDetail />} />
               <Route path="products" element={<AdminProductList />} />
-              <Route path="products/new" element={<AdminProductForm />} />
+              <Route path="products/new" element={<AdminProductNewPage />} />
+              <Route path="products/new/single" element={<AdminProductForm />} />
+              <Route path="products/new/draft/:draftId" element={<AdminProductForm />} />
               <Route path="products/edit/:id" element={<AdminProductForm />} />
               <Route path="slider" element={<AdminSlider />} />
               <Route
@@ -258,10 +268,26 @@ function App() {
                 }
               />
               <Route
+                path="super/product-types"
+                element={
+                  <PrivateRoute allowedRoles={["SUPER_ADMIN"]}>
+                    <SuperAdminProductTypes />
+                  </PrivateRoute>
+                }
+              />
+              <Route
                 path="super/store-new"
                 element={
                   <PrivateRoute allowedRoles={["SUPER_ADMIN"]}>
                     <SuperAdminStoreForm />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="super/mirror-sheet"
+                element={
+                  <PrivateRoute allowedRoles={["SUPER_ADMIN"]}>
+                    <SuperAdminMirrorSheet />
                   </PrivateRoute>
                 }
               />
@@ -289,6 +315,7 @@ function App() {
             </Route>
 
             {/* Liens historiques sans préfixe boutique (évite une page vide) */}
+            <Route path="/livreur" element={<LivreurInstallPage />} />
             <Route path="/checkout" element={<RedirectLegacyCheckout />} />
             <Route path="/paiement/retour" element={<RedirectLegacyPaymentReturn />} />
 

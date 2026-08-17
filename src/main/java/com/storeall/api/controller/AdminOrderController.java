@@ -44,8 +44,32 @@ public class AdminOrderController {
      */
     @GetMapping
     public ResponseEntity<org.springframework.data.domain.Page<Order>> getAllOrders(
-            @org.springframework.data.web.PageableDefault(sort = "createdAt", direction = org.springframework.data.domain.Sort.Direction.DESC) org.springframework.data.domain.Pageable pageable) {
+            @PathVariable Long storeId,
+            @org.springframework.data.web.PageableDefault(sort = "createdAt", direction = org.springframework.data.domain.Sort.Direction.DESC) org.springframework.data.domain.Pageable pageable,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String deliveredAfter) {
+        java.time.LocalDateTime since = parseDeliveredAfter(deliveredAfter);
+        if (since != null && "DELIVERED".equalsIgnoreCase(status != null ? status.trim() : "")) {
+            return ResponseEntity.ok(orderService.getDeliveredOrdersSince(since, storeId, pageable));
+        }
         return ResponseEntity.ok(orderService.getAllOrders(pageable));
+    }
+
+    private static java.time.LocalDateTime parseDeliveredAfter(String deliveredAfter) {
+        if (deliveredAfter == null || deliveredAfter.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.LocalDateTime.parse(deliveredAfter.trim());
+        } catch (Exception e) {
+            try {
+                return java.time.Instant.parse(deliveredAfter.trim())
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .toLocalDateTime();
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
     }
 
     /**

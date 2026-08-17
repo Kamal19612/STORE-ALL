@@ -19,6 +19,7 @@ import com.storeall.api.repository.OrderRepository;
 import com.storeall.api.repository.UserRepository;
 import com.storeall.api.repository.StoreRepository;
 import com.storeall.api.repository.DeliveryAssignmentRepository;
+import com.storeall.api.service.OrderService;
 
 /**
  * Delivery GLOBAL module: can view orders across ALL stores.
@@ -42,18 +43,52 @@ public class DeliveryGlobalOrdersController {
     @Autowired
     private DeliveryAssignmentRepository deliveryAssignmentRepository;
 
+    @Autowired
+    private OrderService orderService;
+
     /**
      * GET /api/delivery/global/orders
      * Optional: ?storeCode=sucre|spirit to filter by store.
      */
     @GetMapping("/orders")
-    public ResponseEntity<Page<Order>> getAllOrders(Pageable pageable, @RequestParam(required = false) String storeCode) {
+    public ResponseEntity<Page<Order>> getAllOrders(
+            Pageable pageable,
+            @RequestParam(required = false) String storeCode,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String deliveredAfter) {
+        java.time.LocalDateTime since = parseDeliveredAfter(deliveredAfter);
+        if (since != null && "DELIVERED".equalsIgnoreCase(status != null ? status.trim() : "")) {
+            Long storeId = null;
+            if (storeCode != null && !storeCode.trim().isBlank()) {
+                var store = storeRepository.findByCode(storeCode.trim().toLowerCase())
+                    .orElseThrow(() -> new RuntimeException("Store inconnu: " + storeCode));
+                storeId = store.getId();
+            }
+            return ResponseEntity.ok(orderService.getDeliveredOrdersSince(since, storeId, pageable));
+        }
         if (storeCode != null && !storeCode.trim().isBlank()) {
             var store = storeRepository.findByCode(storeCode.trim().toLowerCase())
                 .orElseThrow(() -> new RuntimeException("Store inconnu: " + storeCode));
             return ResponseEntity.ok(orderRepository.findByDeletedFalseAndStoreId(store.getId(), pageable));
         }
         return ResponseEntity.ok(orderRepository.findByDeletedFalse(pageable));
+    }
+
+    private static java.time.LocalDateTime parseDeliveredAfter(String deliveredAfter) {
+        if (deliveredAfter == null || deliveredAfter.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.LocalDateTime.parse(deliveredAfter.trim());
+        } catch (Exception e) {
+            try {
+                return java.time.Instant.parse(deliveredAfter.trim())
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .toLocalDateTime();
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
     }
 
     /**
