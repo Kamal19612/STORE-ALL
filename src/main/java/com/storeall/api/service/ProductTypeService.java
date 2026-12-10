@@ -251,6 +251,24 @@ public class ProductTypeService {
         return privateFileStorageService.loadAsResource(type.getTemplatePdfUrl());
     }
 
+    /**
+     * PDF AcroForm d'un type assigné à la boutique (espace manager).
+     */
+    @Transactional(readOnly = true)
+    public Resource loadAssignedTypeTemplate(Long storeId, Long typeId) {
+        if (storeId == null) {
+            throw new IllegalArgumentException("storeId requis");
+        }
+        ProductType type = requireType(typeId);
+        if (!storeProductTypeRepository.existsByStore_IdAndProductType_Id(storeId, typeId)) {
+            throw new IllegalArgumentException("Ce type de produit n'est pas assigné à votre boutique");
+        }
+        if (!type.hasAcroFormTemplate()) {
+            throw new IllegalArgumentException("Aucun PDF AcroForm pour ce type");
+        }
+        return privateFileStorageService.loadAsResource(type.getTemplatePdfUrl());
+    }
+
     private void applyTemplatePdf(ProductType type, MultipartFile templatePdf, boolean remove) {
         if (remove) {
             productPdfService.deleteTemplateIfExists(type.getTemplatePdfUrl());

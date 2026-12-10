@@ -81,10 +81,13 @@ public class TelegramWebhookController {
             Map<String, Object> update,
             String secretToken) {
         String configuredSecret = telegramService.getWebhookSecret();
-        if (configuredSecret != null && !configuredSecret.isBlank()
-                && !configuredSecret.equals(secretToken)) {
-            log.warn("Webhook Telegram : secret invalide");
-            return ResponseEntity.ok().build();
+        if (configuredSecret == null || configuredSecret.isBlank()) {
+            log.error("Webhook Telegram refusé : app.telegram.webhook-secret / TELEGRAM_WEBHOOK_SECRET non configuré");
+            return ResponseEntity.status(401).build();
+        }
+        if (secretToken == null || !configuredSecret.equals(secretToken)) {
+            log.warn("Webhook Telegram : secret invalide ou manquant");
+            return ResponseEntity.status(401).build();
         }
 
         @SuppressWarnings("unchecked")

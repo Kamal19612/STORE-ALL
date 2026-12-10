@@ -175,6 +175,7 @@ export default function AdminProductBatchNew({ managerStoreId }) {
       purchaseAllowed: draft.form.purchaseAllowed !== false,
       requiresPdfForm: Boolean(draft.form.requiresPdfForm),
       productTypeId: Number(draft.form.productTypeId),
+      pdfDropdownAllowedOptions: draft.form.pdfDropdownAllowedOptions || {},
       mainImageFile: draft.mainFile,
       secondaryImageFiles: draft.secondaryFiles || [],
       templatePdfFile: null,

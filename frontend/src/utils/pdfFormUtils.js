@@ -1,4 +1,5 @@
 import api from "../services/api";
+import { getManagerApiPrefix } from "../services/managerApiContext";
 import { reloadIfStaleModuleError } from "./reloadOnStaleModule";
 
 let pdfLibModulePromise = null;
@@ -28,7 +29,8 @@ function humanizeFieldName(name) {
 function fieldKind(field) {
   const type = field?.constructor?.name || "";
   if (type.includes("CheckBox")) return "checkbox";
-  if (type.includes("Dropdown") || type.includes("OptionList") || type.includes("Radio")) {
+  if (type.includes("Dropdown")) return "dropdown";
+  if (type.includes("OptionList") || type.includes("Radio")) {
     return "select";
   }
   return "text";
@@ -77,6 +79,21 @@ export async function fetchProductPdfTemplate(slug) {
 }
 
 /**
+ * Télécharge le PDF AcroForm d'un type assigné à la boutique (espace manager).
+ */
+export async function fetchManagerProductTypePdfTemplate(typeId, managerStoreId) {
+  if (typeId == null || typeId === "") {
+    throw new Error("Type de produit invalide.");
+  }
+  const prefix = getManagerApiPrefix(managerStoreId);
+  const response = await api.get(
+    `${prefix}/product-types/${encodeURIComponent(typeId)}/pdf-template`,
+    { responseType: "arraybuffer" },
+  );
+  return normalizePdfBuffer(response.data);
+}
+
+/**
  * Extrait les champs AcroForm d'un PDF.
  */
 export async function extractPdfFormFields(arrayBuffer) {
@@ -96,7 +113,10 @@ export async function extractPdfFormFields(arrayBuffer) {
       if (!name) return;
       const kind = fieldKind(field);
       let options = [];
-      if (kind === "select" && typeof field.getOptions === "function") {
+      if (
+        (kind === "select" || kind === "dropdown") &&
+        typeof field.getOptions === "function"
+      ) {
         try {
           options = field.getOptions().map((opt) => String(opt));
         } catch {

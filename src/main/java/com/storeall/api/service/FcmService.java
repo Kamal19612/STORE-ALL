@@ -176,9 +176,14 @@ public class FcmService {
                 order.getOrderNumber());
             return;
         }
+        Long storeId = order.getStore() != null ? order.getStore().getId() : null;
         List<DeliveryDeviceToken> tokens = new ArrayList<>();
         tokens.addAll(tokenRepository.findByUserRoleAndIsActiveTrue(User.Role.SUPER_ADMIN));
-        tokens.addAll(tokenRepository.findByUserRoleAndIsActiveTrue(User.Role.MANAGER));
+        if (storeId != null) {
+            tokens.addAll(tokenRepository.findByIsActiveTrueAndUser_Store_IdAndUser_Role(storeId, User.Role.MANAGER));
+        } else {
+            tokens.addAll(tokenRepository.findByUserRoleAndIsActiveTrue(User.Role.MANAGER));
+        }
         if (tokens.isEmpty()) {
             log.warn(
                 "[NOTIF] channel=FCM order={} event=new_order status=SKIPPED error=no_admin_fcm_tokens (SUPER_ADMIN/MANAGER must register via POST /api/delivery/devices/register)",
@@ -191,7 +196,6 @@ public class FcmService {
             ? order.getFulfillmentType().name()
             : "DELIVERY";
         final String customizationSummary = PdfFieldValuesFormatter.compactSummary(order.getItems());
-        Long storeId = order.getStore() != null ? order.getStore().getId() : null;
         String storeName = appSettingService.resolveStoreDisplayName(storeId);
         String fcmTitle = (pickup ? "🏪 Retrait en boutique" : "🛒 Nouvelle commande") + " — " + storeName;
         String fcmBody = "#" + order.getOrderNumber() + " — " + order.getCustomerName()
@@ -229,12 +233,16 @@ public class FcmService {
 
     public void notifyAdminsOrderStatus(Order order, String actorUsername) {
         if (!ensureInitialized()) return;
+        Long storeId = order.getStore() != null ? order.getStore().getId() : null;
         List<DeliveryDeviceToken> tokens = new ArrayList<>();
         tokens.addAll(tokenRepository.findByUserRoleAndIsActiveTrue(User.Role.SUPER_ADMIN));
-        tokens.addAll(tokenRepository.findByUserRoleAndIsActiveTrue(User.Role.MANAGER));
+        if (storeId != null) {
+            tokens.addAll(tokenRepository.findByIsActiveTrueAndUser_Store_IdAndUser_Role(storeId, User.Role.MANAGER));
+        } else {
+            tokens.addAll(tokenRepository.findByUserRoleAndIsActiveTrue(User.Role.MANAGER));
+        }
         if (tokens.isEmpty()) return;
 
-        Long storeId = order.getStore() != null ? order.getStore().getId() : null;
         String storeName = appSettingService.resolveStoreDisplayName(storeId);
         String statusTitle = "📦 Statut mis à jour — " + storeName;
 

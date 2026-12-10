@@ -28,6 +28,7 @@ import com.storeall.api.dto.OrderItemRequest;
 import com.storeall.api.dto.OrderRequest;
 import com.storeall.api.dto.OrderResponse;
 import com.storeall.api.dto.PaymentStatusResponse;
+import com.storeall.api.dto.PublicOrderTrackResponse;
 import com.storeall.api.dto.YengaPayIntentResponse;
 import com.storeall.api.entity.FulfillmentType;
 import com.storeall.api.entity.Order;
@@ -47,6 +48,7 @@ import com.storeall.api.repository.CustomerPushSubscriptionRepository;
 import com.storeall.api.repository.NotificationOutboxRepository;
 import com.storeall.api.entity.NotificationOutbox;
 import com.storeall.api.tenant.StoreContext;
+import com.storeall.api.util.PdfDropdownOptionsNormalizer;
 import com.storeall.api.util.PdfFieldValuesFormatter;
 
 /**
@@ -114,6 +116,9 @@ public class OrderService {
 
     @Autowired
     private YengaPayService yengaPayService;
+
+    @Autowired
+    private DeliveryPricingService deliveryPricingService;
 
     // Livraison mobile: lecture directe Supabase (Auth + RPC).
 
@@ -188,8 +193,8 @@ public class OrderService {
                 .deliveryType(fulfillment.isPickup() ? null : request.getDeliveryType())
                 .scheduledTime(fulfillment.isPickup() ? null : request.getScheduledTime())
                 .manualLocationLink(fulfillment.isPickup() ? null : request.getManualLocationLink())
-                .deliveryCost(fulfillment.isPickup() ? BigDecimal.ZERO : request.getDeliveryCost())
-                .distance(fulfillment.isPickup() ? null : request.getDistance())
+                .deliveryCost(BigDecimal.ZERO)
+                .distance(null)
                 .status(Order.Status.PENDING)
                 .paymentMethod(paymentMethod)
                 .paymentStatus(paymentMethod == PaymentMethod.YENGAPAY
@@ -217,6 +222,10 @@ public class OrderService {
             if (!product.isPurchaseAllowed()) {
                 throw new RuntimeException("Produit non disponible à la vente : " + product.getName());
             }
+
+            PdfDropdownOptionsNormalizer.assertSubmittedValuesAllowed(
+                    product.getPdfDropdownAllowedOptionsJson(),
+                    itemRequest.getPdfFieldValues());
 
             if (product.getTemplatePdfUrl() != null && !product.getTemplatePdfUrl().isBlank()) {
                 MultipartFile pdf = filledPdfsByIndex.get(itemIndex);
@@ -251,15 +260,21 @@ public class OrderService {
             itemIndex++;
         }
 
-        // 4. Calculs finaux et sauvegarde
+        // 4. Calculs finaux (serveur) — ne jamais faire confiance au total/frais client
         order.setSubtotal(subtotal);
         if (fulfillment.isPickup()) {
+            order.setDeliveryCost(BigDecimal.ZERO);
+            order.setDistance(null);
             order.setTotal(subtotal);
-        } else if (request.getTotalAmount() != null) {
-            order.setTotal(request.getTotalAmount());
         } else {
-            BigDecimal delivery = request.getDeliveryCost() != null ? request.getDeliveryCost() : BigDecimal.ZERO;
-            order.setTotal(subtotal.add(delivery));
+            if (lat == null || lng == null) {
+                throw new RuntimeException("Coordonnées GPS obligatoires pour calculer les frais de livraison");
+            }
+            DeliveryPricingService.DeliveryQuote quote = deliveryPricingService.quote(
+                    storeId, lat, lng, request.getDeliveryType());
+            order.setDistance(quote.distanceKm());
+            order.setDeliveryCost(quote.deliveryCost());
+            order.setTotal(subtotal.add(quote.deliveryCost()));
         }
 
         Order savedOrder = orderRepository.save(order);
@@ -362,13 +377,19 @@ public class OrderService {
     }
 
     /**
-     * Retour navigateur YengaPay ({@code yengapay_payment_id} + {@code yengapay_status}).
+     * Retour navigateur YengaPay — lecture seule.
+     * La confirmation {@code PAID} ne passe que par le webhook HMAC signé.
      */
-    @Transactional
+    @Transactional(readOnly = true)
     public PaymentStatusResponse resolveYengapayReturn(String paymentId, String statusHint) {
         Order order = findOrderByYengapayPaymentId(paymentId)
                 .orElseThrow(() -> new RuntimeException("Paiement introuvable"));
-        maybeConfirmYengapayFromReturnHint(order, paymentId, statusHint);
+        if (statusHint != null && !statusHint.isBlank() && isSuccessfulYengapayReturnStatus(statusHint)
+                && order.getPaymentStatus() != PaymentStatus.PAID) {
+            log.info(
+                "Retour YengaPay hint={} pour {} ignoré (confirmation réservée au webhook signé)",
+                statusHint, order.getOrderNumber());
+        }
         return toPaymentStatusResponse(order);
     }
 
@@ -379,16 +400,6 @@ public class OrderService {
         String id = paymentId.trim();
         return orderRepository.findWithDetailsByYengapayPaymentIntentId(id)
                 .or(() -> orderRepository.findWithDetailsByYengapayTransactionId(id));
-    }
-
-    private void maybeConfirmYengapayFromReturnHint(Order order, String paymentId, String statusHint) {
-        if (!isSuccessfulYengapayReturnStatus(statusHint)) {
-            return;
-        }
-        if (order.getPaymentStatus() == PaymentStatus.PAID) {
-            return;
-        }
-        confirmYengaPayPayment(order, paymentId);
     }
 
     public static boolean isSuccessfulYengapayReturnStatus(String status) {
@@ -480,7 +491,7 @@ public class OrderService {
         }
 
         notificationRunner.executeNotification(NotificationChannel.SSE, ord,
-            () -> notificationService.notifyAdmins("new_order", notifData));
+            () -> notificationService.notifyAdmins("new_order", notifData, storeId));
 
         final boolean pickupOrder = savedOrder.isPickup();
         final String webPushTitle = adminNewOrderTitle(pickupOrder, storeName);
@@ -497,7 +508,8 @@ public class OrderService {
             () -> webPushService.notifyAdmins(
                 webPushTitle,
                 webPushBody,
-                "order-" + ord
+                "order-" + ord,
+                storeId
             ));
         if (rWebPushAdmin.status() == com.storeall.api.notification.NotificationResult.Status.SUCCESS) {
             notificationOutboxService.markSent(outWebPushAdmin.getId());
@@ -804,6 +816,36 @@ public class OrderService {
     }
 
     /**
+     * Transitions de statut autorisées (machine à états).
+     */
+    private static boolean isTransitionAllowed(Order.Status from, Order.Status to) {
+        if (from == null || to == null || from == to) {
+            return false;
+        }
+        return switch (from) {
+            case PENDING -> to == Order.Status.CONFIRMED
+                    || to == Order.Status.REJECTED
+                    || to == Order.Status.CANCELLED;
+            case CONFIRMED -> to == Order.Status.SHIPPED
+                    || to == Order.Status.DELIVERED
+                    || to == Order.Status.CANCELLED
+                    || to == Order.Status.REJECTED;
+            case SHIPPED -> to == Order.Status.DELIVERED
+                    || to == Order.Status.CANCELLED;
+            case REJECTED, DELIVERED, CANCELLED -> false;
+        };
+    }
+
+    private static boolean shouldRestoreStock(Order.Status from, Order.Status to) {
+        if (to != Order.Status.REJECTED && to != Order.Status.CANCELLED) {
+            return false;
+        }
+        return from == Order.Status.PENDING
+                || from == Order.Status.CONFIRMED
+                || from == Order.Status.SHIPPED;
+    }
+
+    /**
      * Met à jour le statut d'une commande (Admin) et enregistre dans
      * l'historique.
      */
@@ -813,6 +855,14 @@ public class OrderService {
 
         try {
             Order.Status newStatus = Order.Status.valueOf(statusName);
+            Order.Status previousStatus = order.getStatus();
+            if (!isTransitionAllowed(previousStatus, newStatus)) {
+                throw new RuntimeException(
+                        "Transition interdite : " + previousStatus + " → " + newStatus);
+            }
+            if (shouldRestoreStock(previousStatus, newStatus)) {
+                restoreOrderStock(order);
+            }
             order.setStatus(newStatus);
             Order savedOrder = orderRepository.save(order);
 
@@ -842,7 +892,7 @@ public class OrderService {
             final Long storeId = storeIdOf(savedOrder);
             final String storeName = appSettingService.resolveStoreDisplayName(storeId);
             notificationRunner.executeNotification(NotificationChannel.SSE, ord,
-                () -> notificationService.notifyAdmins("order_status", statusData));
+                () -> notificationService.notifyAdmins("order_status", statusData, storeId));
 
             if (fcmService != null) {
                 final String actor = actorUsername;
@@ -872,11 +922,12 @@ public class OrderService {
                 deliveryData.put("customerAddress", savedOrder.getCustomerAddress() != null ? savedOrder.getCustomerAddress() : "");
                 deliveryData.put("deliveryType", savedOrder.getDeliveryType() != null ? savedOrder.getDeliveryType() : "");
                 deliveryData.put("storeName", storeName);
+                deliveryData.put("storeId", storeId);
                 final String deliveryOrd = savedOrder.getOrderNumber();
                 final String deliveryTitle = "🚚 Nouvelle livraison — " + storeName;
 
                 notificationRunner.executeNotification(NotificationChannel.SSE, deliveryOrd,
-                    () -> notificationService.notifyDeliveryAgents("new_delivery", deliveryData));
+                    () -> notificationService.notifyDeliveryAgents("new_delivery", deliveryData, storeId));
 
                 var outWebPushDelivery = notificationOutboxService.enqueue(
                     NotificationOutbox.Channel.WEBPUSH,
@@ -890,7 +941,8 @@ public class OrderService {
                     () -> webPushService.notifyDeliveryAgents(
                         deliveryTitle,
                         "Commande #" + deliveryOrd,
-                        "delivery-" + deliveryOrd
+                        "delivery-" + deliveryOrd,
+                        storeId
                     ));
                 if (rWebPushDelivery.status() == com.storeall.api.notification.NotificationResult.Status.SUCCESS) {
                     notificationOutboxService.markSent(outWebPushDelivery.getId());
@@ -1296,7 +1348,7 @@ public class OrderService {
         try {
             String roleName = agent.getRole() != null ? agent.getRole().name() : "";
             Map<String, Object> statusData = buildOrderStatusNotifData(saved, username, roleName, null);
-            notificationService.notifyAdmins("order_status", statusData);
+            notificationService.notifyAdmins("order_status", statusData, storeIdOf(saved));
             if (fcmService != null) {
                 fcmService.notifyAdminsOrderStatus(saved, username);
             }
@@ -1357,7 +1409,7 @@ public class OrderService {
         try {
             Map<String, Object> statusData = buildOrderStatusNotifData(
                 saved, actorUsername, actorRole, "PICKUP");
-            notificationService.notifyAdmins("order_status", statusData);
+            notificationService.notifyAdmins("order_status", statusData, storeIdOf(saved));
             if (fcmService != null) {
                 fcmService.notifyAdminsOrderStatus(saved, actorUsername);
             }
@@ -1414,7 +1466,7 @@ public class OrderService {
 
         try {
             Map<String, Object> statusData = buildOrderStatusNotifData(saved, username, actorRoleName, null);
-            notificationService.notifyAdmins("order_status", statusData);
+            notificationService.notifyAdmins("order_status", statusData, storeIdOf(saved));
             if (fcmService != null) {
                 fcmService.notifyAdminsOrderStatus(saved, username);
             }
@@ -1442,6 +1494,7 @@ public class OrderService {
             throw new RuntimeException("Statut incorrect pour échec : " + order.getStatus());
         }
 
+        restoreOrderStock(order);
         order.setStatus(Order.Status.CANCELLED);
         Order saved = orderRepository.save(order);
 
@@ -1470,7 +1523,7 @@ public class OrderService {
             if (reason != null && !reason.isBlank()) {
                 statusData.put("note", reason);
             }
-            notificationService.notifyAdmins("order_status", statusData);
+            notificationService.notifyAdmins("order_status", statusData, storeIdOf(saved));
         } catch (Exception ignored) {}
 
         return saved;
@@ -1562,6 +1615,35 @@ public class OrderService {
 
     private static Long storeIdOf(Order order) {
         return order != null && order.getStore() != null ? order.getStore().getId() : null;
+    }
+
+    /**
+     * Suivi public : numéro de commande + code de confirmation (sans exposer le code en réponse).
+     */
+    @Transactional(readOnly = true)
+    public PublicOrderTrackResponse trackOrderPublic(String orderNumber, String confirmationCode) {
+        if (orderNumber == null || orderNumber.isBlank() || confirmationCode == null || confirmationCode.isBlank()) {
+            throw new RuntimeException("Numéro de commande et code requis");
+        }
+        Order order = orderRepository.findWithDetailsByOrderNumber(orderNumber.trim())
+                .orElseThrow(() -> new RuntimeException("Commande introuvable"));
+        String expected = order.getConfirmationCode() != null ? order.getConfirmationCode().trim() : "";
+        if (!expected.equalsIgnoreCase(confirmationCode.trim())) {
+            throw new RuntimeException("Code de confirmation incorrect");
+        }
+        Long sid = storeIdOf(order);
+        return PublicOrderTrackResponse.builder()
+                .orderNumber(order.getOrderNumber())
+                .status(order.getStatus() != null ? order.getStatus().name() : null)
+                .fulfillmentType(order.getFulfillmentType() != null ? order.getFulfillmentType().name() : "DELIVERY")
+                .paymentStatus(order.getPaymentStatus() != null ? order.getPaymentStatus().name() : null)
+                .paymentMethod(order.getPaymentMethod() != null ? order.getPaymentMethod().name() : null)
+                .total(order.getTotal())
+                .createdAt(order.getCreatedAt())
+                .deliveredAt(order.getDeliveredAt())
+                .storeCode(order.getStore() != null ? order.getStore().getCode() : null)
+                .storeName(appSettingService.resolveStoreDisplayName(sid))
+                .build();
     }
 
 }

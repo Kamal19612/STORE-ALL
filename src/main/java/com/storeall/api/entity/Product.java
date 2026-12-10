@@ -167,6 +167,13 @@ public class Product {
     private boolean requiresPdfForm = false;
 
     /**
+     * JSON {@code { nomChampPDF: [options] }} pour restreindre les listes déroulantes AcroForm.
+     * Null / vide = toutes les options du PDF (« tout afficher »).
+     */
+    @Column(name = "pdf_dropdown_allowed_options", columnDefinition = "TEXT")
+    private String pdfDropdownAllowedOptionsJson;
+
+    /**
      * Catégorie parente
      */
     @ManyToOne(fetch = FetchType.EAGER)

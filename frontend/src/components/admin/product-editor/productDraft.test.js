@@ -14,6 +14,7 @@ describe("productDraft", () => {
     expect(draft).not.toHaveProperty("oldPrice");
     expect(draft.active).toBe(true);
     expect(draft.purchaseAllowed).toBe(true);
+    expect(draft.pdfDropdownAllowedOptions).toEqual({});
   });
 
   it("slugifyProductName normalizes text", () => {

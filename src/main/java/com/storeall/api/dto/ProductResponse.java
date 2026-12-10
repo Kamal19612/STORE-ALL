@@ -2,6 +2,9 @@ package com.storeall.api.dto;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import lombok.Builder;
 import lombok.Data;
@@ -49,4 +52,11 @@ public class ProductResponse {
     private String productTypeCode;
     private String productTypeName;
     private String productTypeKind;
+
+    /**
+     * Options de listes déroulantes autorisées ({@code nom champ PDF → valeurs}).
+     * {@code null} / omis = toutes les options du PDF.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Map<String, List<String>> pdfDropdownAllowedOptions;
 }

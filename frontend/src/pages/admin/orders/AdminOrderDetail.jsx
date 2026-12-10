@@ -75,21 +75,36 @@ const AdminOrderDetail = () => {
 
     setUpdating(true);
     const prevOrder = order;
-    // Mise à jour optimiste: évite d'attendre une réponse backend qui peut être minimale
     setOrder((cur) => (cur ? { ...cur, status: newStatus } : cur));
     try {
-      await adminOrderService.updateOrderStatus(id, newStatus, managerStoreId);
-      // Refetch complet (commande + historique) pour refléter l'état exact serveur
+      if (newStatus === "CONFIRMED" && prevOrder?.status === "PENDING") {
+        await adminOrderService.acceptOrder(id, managerStoreId);
+      } else if (
+        (newStatus === "REJECTED" || newStatus === "CANCELLED") &&
+        prevOrder?.status === "PENDING"
+      ) {
+        if (newStatus === "REJECTED") {
+          await adminOrderService.rejectOrder(id, managerStoreId);
+        } else {
+          await adminOrderService.updateOrderStatus(id, newStatus, managerStoreId);
+        }
+      } else {
+        await adminOrderService.updateOrderStatus(id, newStatus, managerStoreId);
+      }
       await fetchOrder(true);
 
       if (newStatus === "CONFIRMED") setJustActioned("confirmed");
-      if (newStatus === "CANCELLED") setJustActioned("cancelled");
+      if (newStatus === "CANCELLED" || newStatus === "REJECTED") setJustActioned("cancelled");
 
       toast.success(`Statut mis à jour : ${newStatus}`);
     } catch (error) {
-      // rollback si l'update échoue
       if (prevOrder) setOrder(prevOrder);
-      toast.error("Erreur lors de la mise à jour");
+      const msg =
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        error.message ||
+        "Erreur lors de la mise à jour";
+      toast.error(msg);
     } finally {
       setUpdating(false);
     }

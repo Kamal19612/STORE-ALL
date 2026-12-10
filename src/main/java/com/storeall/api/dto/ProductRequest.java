@@ -2,6 +2,7 @@ package com.storeall.api.dto;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -89,4 +90,10 @@ public class ProductRequest {
      * Import Sheet/CSV : true si la colonne « formulaire pdf » / « exiger pdf » était renseignée.
      */
     private boolean requiresPdfFormImportSpecified = false;
+
+    /**
+     * Options de listes déroulantes autorisées par nom de champ PDF.
+     * {@code null} = non spécifié (conserver en mise à jour) ; {@code {}} = tout afficher.
+     */
+    private Map<String, List<String>> pdfDropdownAllowedOptions;
 }

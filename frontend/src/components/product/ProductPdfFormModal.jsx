@@ -14,6 +14,7 @@ import {
   fillPdfTemplate,
   validatePdfFieldValues,
 } from "../../utils/pdfFormUtils";
+import { applyPdfDropdownFilters } from "../../utils/pdfDropdownOptions";
 
 const formatPrice = (price) => {
   if (price == null || price === "") return "—";
@@ -112,6 +113,10 @@ const ProductPdfFormModal = () => {
   const displayProduct = resolvedProduct || product;
   const { catalogDescription, usageInstructions, showCatalog, showUsage } =
     getProductCopySections(displayProduct);
+  const fieldsForUi = applyPdfDropdownFilters(
+    fields,
+    displayProduct?.pdfDropdownAllowedOptions,
+  );
 
   const isArchived = displayProduct.active === false;
   const stockNum = Number(displayProduct.stock) || 0;
@@ -129,7 +134,7 @@ const ProductPdfFormModal = () => {
     if (!templateBuffer) return;
 
     try {
-      validatePdfFieldValues(fields, values);
+      validatePdfFieldValues(fieldsForUi, values);
     } catch (err) {
       toast.error(err.message);
       return;
@@ -297,7 +302,7 @@ const ProductPdfFormModal = () => {
               ) : null}
 
               {!loading && !error
-                ? fields.map((field, index) => (
+                ? fieldsForUi.map((field, index) => (
                     <div key={`${field.name}-${index}`}>
                       {field.kind === "checkbox" ? (
                         <label className="flex items-center gap-3 cursor-pointer">
@@ -319,7 +324,8 @@ const ProductPdfFormModal = () => {
                           >
                             {field.label}
                           </label>
-                          {field.kind === "select" && field.options?.length > 0 ? (
+                          {(field.kind === "select" || field.kind === "dropdown") &&
+                          field.options?.length > 0 ? (
                             <select
                               id={field.fieldId || `pdf-field-${index}`}
                               value={values[field.name] ?? ""}

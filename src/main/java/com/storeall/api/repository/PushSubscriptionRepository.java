@@ -16,6 +16,9 @@ public interface PushSubscriptionRepository extends JpaRepository<PushSubscripti
 
     List<PushSubscription> findByUserRole(User.Role role);
 
+    @Query("SELECT p FROM PushSubscription p JOIN FETCH p.user u WHERE u.role = :role AND u.store.id = :storeId")
+    List<PushSubscription> findByUserRoleAndStoreId(@Param("role") User.Role role, @Param("storeId") Long storeId);
+
     @Modifying
     @Query("DELETE FROM PushSubscription p WHERE p.user.store.id = :storeId")
     void deleteByUser_Store_Id(@Param("storeId") Long storeId);

@@ -8,14 +8,16 @@ import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.storeall.api.dto.OrdersSheetSyncSummary;
 import com.storeall.api.entity.AppSetting;
 import com.storeall.api.entity.Order;
 import com.storeall.api.entity.OrderItem;
+import com.storeall.api.entity.Store;
 import com.storeall.api.repository.AppSettingRepository;
 import com.storeall.api.repository.OrderRepository;
+import com.storeall.api.repository.StoreRepository;
+import com.storeall.api.tenant.StoreContext;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -34,57 +36,73 @@ public class OrdersGoogleSheetsSyncService {
     @Autowired
     private AppSettingRepository appSettingRepository;
 
+    @Autowired
+    private StoreRepository storeRepository;
+
+    @Autowired
+    private AppSettingService appSettingService;
+
     /**
-     * Synchronisation automatique (cadence {@code fixedRate} : toutes les N ms, défaut 1 minute).
-     * Désactivable via app_settings.google_orders_sheet_sync_enabled = "false".
+     * Sync planifiée : une passe par boutique avec StoreContext, feuille résolue par store.
      */
     @org.springframework.scheduling.annotation.Scheduled(
         fixedRateString = "${orders.sheets.sync-rate:60000}",
         initialDelayString = "${orders.sheets.sync-initial-delay:45000}")
     public void syncOrdersScheduled() {
-        boolean isEnabled = appSettingRepository.findByKey("google_orders_sheet_sync_enabled")
-            .map(s -> !"false".equalsIgnoreCase(s.getValue()))
-            .orElse(true);
-
-        if (!isEnabled) {
-            log.info("⏸️ Sync commandes -> Google Sheets ignorée (désactivée dans les paramètres)");
-            return;
-        }
-
-        OrdersSheetSyncSummary r = syncAllOrders(null);
-        if (r.getError() != null && !r.getError().isBlank()) {
-            log.warn("⚠️ Sync commandes -> Google Sheets: {}", r.getError());
-        } else {
-            log.info("✅ Sync commandes -> Google Sheets OK. orders={} rows={}", r.getOrdersExported(), r.getRowsWritten());
+        List<Store> stores = storeRepository.findAll();
+        for (Store store : stores) {
+            if (store == null || store.getId() == null) {
+                continue;
+            }
+            Store previous = StoreContext.get();
+            try {
+                StoreContext.set(store);
+                boolean isEnabled = appSettingService.getSettingValueForStore(store.getId(), "google_orders_sheet_sync_enabled")
+                        .map(v -> !"false".equalsIgnoreCase(v))
+                        .orElseGet(() -> appSettingRepository.findByKey("google_orders_sheet_sync_enabled")
+                                .map(s -> !"false".equalsIgnoreCase(s.getValue()))
+                                .orElse(true));
+                if (!isEnabled) {
+                    continue;
+                }
+                OrdersSheetSyncSummary r = syncAllOrders(null);
+                if (r.getError() != null && !r.getError().isBlank()) {
+                    log.warn("⚠️ Sync commandes Sheets store={} : {}", store.getCode(), r.getError());
+                } else if (r.getOrdersExported() > 0 || (r.getSpreadsheetId() != null && !r.getSpreadsheetId().isBlank())) {
+                    log.info("✅ Sync commandes Sheets store={} orders={} rows={}",
+                            store.getCode(), r.getOrdersExported(), r.getRowsWritten());
+                }
+            } catch (Exception e) {
+                log.warn("⚠️ Sync commandes Sheets store={} : {}", store.getCode(), e.toString());
+            } finally {
+                if (previous != null) {
+                    StoreContext.set(previous);
+                } else {
+                    StoreContext.clear();
+                }
+            }
         }
     }
 
-    /**
-     * Export complet des commandes vers Google Sheets.
-     *
-     * - Onglet: "Commandes" (configurable via app_settings.google_orders_sheet_tab)
-     * - Spreadsheet ID: paramètre > app_settings.google_orders_sheet_id > app_settings.google_sheet_id
-     *
-     * IMPORTANT: pour écrire, le compte de service doit avoir accès en ÉDITEUR au Sheet.
-     */
-    @Transactional(readOnly = true)
     public OrdersSheetSyncSummary syncAllOrders(String spreadsheetIdOverride) {
         OrdersSheetSyncSummary summary = new OrdersSheetSyncSummary();
+        Long storeId = StoreContext.getStoreIdOrNull();
 
-        String spreadsheetId = resolveSpreadsheetId(spreadsheetIdOverride);
-        String tab = resolveSheetTab();
+        String spreadsheetId = resolveSpreadsheetId(spreadsheetIdOverride, storeId);
+        String tab = resolveSheetTab(storeId);
 
         summary.setSpreadsheetId(spreadsheetId);
         summary.setSheetTab(tab);
 
         if (spreadsheetId == null || spreadsheetId.isBlank()) {
-            summary.setError("Spreadsheet ID manquant (paramètre 'spreadsheetId' ou setting 'google_orders_sheet_id' / 'google_sheet_id').");
+            summary.setError("Spreadsheet ID manquant (google_orders_sheet_id / google_sheet_id) pour la boutique.");
             return summary;
         }
 
-        List<Order> orders = orderRepository.findAllNotDeletedForExport();
+        List<Order> orders = storeId != null
+                ? orderRepository.findAllNotDeletedForExportByStore(storeId)
+                : orderRepository.findAllNotDeletedForExport();
 
-        // Construire les lignes (header + data)
         List<List<Object>> values = new ArrayList<>();
         values.add(List.of(
             "id",
@@ -103,7 +121,9 @@ public class OrdersGoogleSheetsSyncService {
             "subtotal",
             "tax",
             "total",
-            "items"
+            "items",
+            "storeId",
+            "storeCode"
         ));
 
         for (Order o : orders) {
@@ -124,7 +144,9 @@ public class OrdersGoogleSheetsSyncService {
                 o.getSubtotal() != null ? o.getSubtotal().toString() : "",
                 o.getTax() != null ? o.getTax().toString() : "",
                 o.getTotal() != null ? o.getTotal().toString() : "",
-                formatItems(o.getItems())
+                formatItems(o.getItems()),
+                o.getStore() != null && o.getStore().getId() != null ? o.getStore().getId().toString() : "",
+                o.getStore() != null ? safe(o.getStore().getCode()) : ""
             ));
         }
 
@@ -132,7 +154,8 @@ public class OrdersGoogleSheetsSyncService {
         String writeRange = tab + "!A1";
 
         try {
-            log.info("🧾 Export commandes -> Google Sheets. spreadsheetId={} tab={} orders={}", spreadsheetId, tab, orders.size());
+            log.info("🧾 Export commandes -> Sheets. storeId={} spreadsheetId={} tab={} orders={}",
+                    storeId, spreadsheetId, tab, orders.size());
             googleSheetsService.clearValues(spreadsheetId, clearRange);
             googleSheetsService.updateValues(spreadsheetId, writeRange, values);
 
@@ -141,7 +164,8 @@ public class OrdersGoogleSheetsSyncService {
 
             String lastSync = LocalDateTime.now().toString();
             summary.setLastSyncIso(lastSync);
-            saveSetting("google_orders_sheet_last_sync", lastSync, "Dernière synchro commandes -> Google Sheets (ISO)");
+            saveSetting(storeId, "google_orders_sheet_last_sync", lastSync,
+                    "Dernière synchro commandes -> Google Sheets (ISO)");
         } catch (java.io.IOException | GeneralSecurityException e) {
             log.error("Erreur export commandes Google Sheets", e);
             summary.setError("Erreur Google Sheets: " + e.getMessage());
@@ -150,10 +174,20 @@ public class OrdersGoogleSheetsSyncService {
         return summary;
     }
 
-    private String resolveSpreadsheetId(String override) {
-        if (override != null && !override.isBlank()) return override.trim();
-
-        // Priorité: google_orders_sheet_id, sinon reuse google_sheet_id (utilisé produits)
+    private String resolveSpreadsheetId(String override, Long storeId) {
+        if (override != null && !override.isBlank()) {
+            return override.trim();
+        }
+        if (storeId != null) {
+            String fromStore = appSettingService.getSettingValueForStore(storeId, "google_orders_sheet_id")
+                    .filter(v -> v != null && !v.isBlank())
+                    .or(() -> appSettingService.getSettingValueForStore(storeId, "google_sheet_id")
+                            .filter(v -> v != null && !v.isBlank()))
+                    .orElse(null);
+            if (fromStore != null) {
+                return fromStore;
+            }
+        }
         return appSettingRepository.findByKey("google_orders_sheet_id")
             .map(AppSetting::getValue)
             .filter(v -> v != null && !v.isBlank())
@@ -163,16 +197,31 @@ public class OrdersGoogleSheetsSyncService {
                 .orElse(null));
     }
 
-    private String resolveSheetTab() {
+    private String resolveSheetTab(Long storeId) {
+        if (storeId != null) {
+            return appSettingService.getSettingValueForStore(storeId, "google_orders_sheet_tab")
+                    .filter(v -> v != null && !v.isBlank())
+                    .orElse("Commandes");
+        }
         return appSettingRepository.findByKey("google_orders_sheet_tab")
             .map(AppSetting::getValue)
             .filter(v -> v != null && !v.isBlank())
             .orElse("Commandes");
     }
 
-    private void saveSetting(String key, String value, String description) {
-        AppSetting s = appSettingRepository.findByKey(key)
-            .orElse(AppSetting.builder().key(key).description(description).build());
+    private void saveSetting(Long storeId, String key, String value, String description) {
+        AppSetting s;
+        if (storeId != null) {
+            s = appSettingRepository.findFirstByKeyAndStoreIdOrderByIdAsc(key, storeId)
+                    .orElseGet(() -> AppSetting.builder()
+                            .key(key)
+                            .description(description)
+                            .store(Store.builder().id(storeId).build())
+                            .build());
+        } else {
+            s = appSettingRepository.findByKey(key)
+                    .orElse(AppSetting.builder().key(key).description(description).build());
+        }
         s.setValue(value);
         appSettingRepository.save(s);
     }
@@ -182,19 +231,21 @@ public class OrdersGoogleSheetsSyncService {
     }
 
     private String formatItems(List<OrderItem> items) {
-        if (items == null || items.isEmpty()) return "";
+        if (items == null || items.isEmpty()) {
+            return "";
+        }
         StringBuilder sb = new StringBuilder();
         for (OrderItem it : items) {
             try {
                 String name = it.getProduct() != null ? it.getProduct().getName() : "Produit";
                 sb.append(it.getQuantity()).append("x ").append(name);
-                if (it.getTotalPrice() != null) sb.append(" (").append(it.getTotalPrice()).append(")");
+                if (it.getTotalPrice() != null) {
+                    sb.append(" (").append(it.getTotalPrice()).append(")");
+                }
                 sb.append("; ");
             } catch (Exception ignored) {
-                // best-effort export
             }
         }
         return sb.toString().trim();
     }
 }
-

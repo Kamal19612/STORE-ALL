@@ -32,7 +32,7 @@ public class CatalogSyncService {
         long next = revisions.computeIfAbsent(storeId, id -> new AtomicLong(0)).incrementAndGet();
         notificationService.notifyAdmins("catalog_changed", Map.of(
                 "storeId", storeId,
-                "revision", next));
+                "revision", next), storeId);
         return next;
     }
 

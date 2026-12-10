@@ -43,6 +43,7 @@ const AdminProductForm = () => {
   const [templatePdfFile, setTemplatePdfFile] = useState(null);
   const [existingTemplateName, setExistingTemplateName] = useState(null);
   const [removeTemplatePdf, setRemoveTemplatePdf] = useState(false);
+  const [existingProductSlug, setExistingProductSlug] = useState(null);
 
   const selectedType = useMemo(
     () => productTypes.find((t) => String(t.id) === String(draft.productTypeId)),
@@ -133,6 +134,11 @@ const AdminProductForm = () => {
           requiresPdfForm: Boolean(product.requiresPdfForm),
           removeTemplatePdf: false,
           productTypeId: product.productTypeId != null ? String(product.productTypeId) : "",
+          pdfDropdownAllowedOptions:
+            product.pdfDropdownAllowedOptions &&
+            typeof product.pdfDropdownAllowedOptions === "object"
+              ? product.pdfDropdownAllowedOptions
+              : {},
         });
         setMedia({
           mainImageFile: null,
@@ -143,6 +149,7 @@ const AdminProductForm = () => {
             : [],
         });
         setExistingTemplateName(product.templatePdfName || null);
+        setExistingProductSlug(product.slug || null);
         setTemplatePdfFile(null);
         setRemoveTemplatePdf(false);
       })
@@ -218,6 +225,7 @@ const AdminProductForm = () => {
         purchaseAllowed: draft.purchaseAllowed,
         requiresPdfForm: draft.requiresPdfForm,
         productTypeId: Number(draft.productTypeId),
+        pdfDropdownAllowedOptions: draft.pdfDropdownAllowedOptions || {},
         mainImageFile: media.mainImageFile,
         secondaryImageFiles: media.secondaryImageFiles,
         templatePdfFile: isCustomType ? null : templatePdfFile,
@@ -278,6 +286,8 @@ const AdminProductForm = () => {
           existingTemplateName={existingTemplateName}
           removeTemplatePdf={removeTemplatePdf}
           onPdfChange={handlePdfTemplateChange}
+          managerStoreId={managerStoreId}
+          existingProductSlug={isEditMode ? existingProductSlug : null}
         />
 
         <div className="sticky bottom-0 z-20 -mx-3 sm:-mx-6 px-3 sm:px-6 py-3 bg-gray-50/95 dark:bg-[#1c191a]/90 backdrop-blur border-t border-gray-200/60 dark:border-white/10">

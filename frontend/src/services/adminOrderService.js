@@ -20,6 +20,18 @@ const adminOrderService = {
     return response.data;
   },
 
+  acceptOrder: async (id, managerStoreId) => {
+    const prefix = getManagerApiPrefix(managerStoreId);
+    const response = await api.put(`${prefix}/orders/${id}/accept`);
+    return response.data;
+  },
+
+  rejectOrder: async (id, managerStoreId) => {
+    const prefix = getManagerApiPrefix(managerStoreId);
+    const response = await api.put(`${prefix}/orders/${id}/reject`);
+    return response.data;
+  },
+
   completePickup: async (id, code, managerStoreId) => {
     const prefix = getManagerApiPrefix(managerStoreId);
     const response = await api.post(`${prefix}/orders/${id}/complete-pickup`, {

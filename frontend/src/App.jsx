@@ -66,6 +66,7 @@ const Checkout = lazyWithRetry(() => import("./pages/public/Checkout"));
 const OrderFulfillment = lazyWithRetry(() => import("./pages/public/OrderFulfillment"));
 const PaymentReturn = lazyWithRetry(() => import("./pages/public/PaymentReturn"));
 const PaymentWhatsAppBridge = lazyWithRetry(() => import("./pages/public/PaymentWhatsAppBridge"));
+const OrderTrack = lazyWithRetry(() => import("./pages/public/OrderTrack"));
 const CartPage = lazyWithRetry(() => import("./pages/public/CartPage"));
 const LivreurInstallPage = lazyWithRetry(() => import("./pages/public/LivreurInstallPage"));
 const Login = lazyWithRetry(() => import("./pages/Login"));
@@ -337,6 +338,7 @@ function App() {
                 <Route path="checkout" element={<Checkout />} />
                 <Route path="paiement/retour" element={<PaymentReturn />} />
                 <Route path="paiement/whatsapp" element={<PaymentWhatsAppBridge />} />
+                <Route path="suivi" element={<OrderTrack />} />
               </Route>
             </Route>
           </Routes>

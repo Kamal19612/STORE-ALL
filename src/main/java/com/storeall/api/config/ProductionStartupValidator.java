@@ -44,7 +44,16 @@ public class ProductionStartupValidator {
         }
 
         if (appProperties.getBootstrap().isResetAdminPasswordOnEachStart()) {
-            log.warn("[prod] reset-admin-password-on-each-start est activé — désactivez-le en production.");
+            throw new IllegalStateException(
+                    "reset-admin-password-on-each-start doit être false en production "
+                            + "(STORE_ALL_RESET_ADMIN_EACH_START=false).");
+        }
+
+        String telegramWebhookUrl = environment.getProperty("app.telegram.webhook-url", "");
+        String telegramWebhookSecret = environment.getProperty("app.telegram.webhook-secret", "");
+        if (StringUtils.hasText(telegramWebhookUrl) && !StringUtils.hasText(telegramWebhookSecret)) {
+            throw new IllegalStateException(
+                    "TELEGRAM_WEBHOOK_SECRET obligatoire en production lorsque TELEGRAM_WEBHOOK_URL est défini.");
         }
 
         log.info("[prod] Validation configuration production OK.");

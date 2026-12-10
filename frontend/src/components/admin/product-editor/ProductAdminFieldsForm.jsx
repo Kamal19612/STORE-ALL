@@ -1,4 +1,6 @@
 import ProductPdfTemplateField from "../ProductPdfTemplateField";
+import PdfDropdownOptionsPicker from "./PdfDropdownOptionsPicker";
+import { allowedOptionsMapsEqual } from "../../../utils/pdfDropdownOptions";
 
 /**
  * Étape 2 — champs admin absents du popup détail produit.
@@ -13,11 +15,14 @@ export default function ProductAdminFieldsForm({
   removeTemplatePdf,
   onPdfChange,
   disabled = false,
+  managerStoreId,
+  existingProductSlug,
 }) {
   const selectedType = productTypes.find((t) => String(t.id) === String(draft.productTypeId));
   const isCustomType = selectedType?.kind === "CUSTOM";
 
-  const patch = (partial) => onChangeDraft({ ...draft, ...partial });
+  const patch = (partial) =>
+    onChangeDraft((prev) => ({ ...(prev || draft), ...partial }));
 
   return (
     <div className="bg-white dark:bg-[#242021] p-4 sm:p-8 rounded-2xl shadow-sm border border-gray-100 dark:border-white/10 space-y-6 max-w-3xl mx-auto">
@@ -40,7 +45,9 @@ export default function ProductAdminFieldsForm({
           required
           disabled={disabled}
           value={draft.productTypeId}
-          onChange={(e) => patch({ productTypeId: e.target.value })}
+          onChange={(e) =>
+            patch({ productTypeId: e.target.value, pdfDropdownAllowedOptions: {} })
+          }
           className="w-full px-4 py-3 border border-gray-200 dark:border-white/20 rounded-xl focus:ring-2 focus:ring-primary outline-none bg-white dark:bg-[#1c191a] dark:text-white shadow-sm"
         >
           <option value="">Choisir un type…</option>
@@ -116,6 +123,24 @@ export default function ProductAdminFieldsForm({
           onChange={onPdfChange}
         />
       )}
+
+      <PdfDropdownOptionsPicker
+        selectedType={selectedType}
+        managerStoreId={managerStoreId}
+        existingProductSlug={existingProductSlug}
+        templatePdfFile={isCustomType ? null : templatePdfFile}
+        existingTemplateName={isCustomType ? null : existingTemplateName}
+        removeTemplatePdf={!isCustomType && removeTemplatePdf}
+        storedAllowedOptions={draft.pdfDropdownAllowedOptions}
+        onChangeAllowedOptions={(next) =>
+          onChangeDraft((prev) => {
+            const current = prev?.pdfDropdownAllowedOptions;
+            if (allowedOptionsMapsEqual(current, next)) return prev;
+            return { ...prev, pdfDropdownAllowedOptions: next };
+          })
+        }
+        disabled={disabled}
+      />
 
       <div className="flex items-center gap-3 pt-4 border-t border-gray-100 dark:border-white/10">
         <input

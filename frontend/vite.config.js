@@ -93,7 +93,7 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
         },
       },
-      allowedHosts: ["store.socialracine.com", "localhost", "127.0.0.1"],
+      allowedHosts: ["spdelivery.socialracine.com", "store.socialracine.com", "localhost", "127.0.0.1"],
       ...proxyDev,
     },
     preview: {

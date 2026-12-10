@@ -171,11 +171,34 @@ const DeliveryDashboard = () => {
       await api.post(`/delivery/orders/${id}/complete`, { code });
       toast.success("Livraison validée ! 🎉");
       await fetchOrders(true, activeTab);
-      // Clear le code saisi
       setValidationCode((prev) => ({ ...prev, [id]: "" }));
     } catch (error) {
       toast.error(
         "Erreur : " + (error.response?.data?.message || "Code incorrect"),
+      );
+    }
+  };
+
+  const handleFailDelivery = async (id) => {
+    const reason = window.prompt(
+      "Motif de l'échec de livraison (optionnel) :",
+      "",
+    );
+    if (reason === null) return;
+    if (!window.confirm("Confirmer l'échec de livraison ? Le stock sera restauré.")) {
+      return;
+    }
+    try {
+      await api.put(`/delivery/orders/${id}/livraison`, {
+        status: "FAILED",
+        reason: reason.trim(),
+      });
+      toast.success("Échec enregistré — commande annulée");
+      await fetchOrders(true, activeTab);
+    } catch (error) {
+      toast.error(
+        "Erreur : " +
+          (error.response?.data?.message || error.message || "Échec impossible"),
       );
     }
   };
@@ -458,7 +481,7 @@ const DeliveryDashboard = () => {
                       </label>
                       <div className="flex gap-2">
                         <input
-                          type="tel" // Numeric keyboard on mobile
+                          type="tel"
                           placeholder="Code (ex: 123456)"
                           className="flex-1 bg-white border border-gray-200 rounded-xl px-4 text-center font-mono font-bold text-lg focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary placeholder:text-gray-300 placeholder:font-sans placeholder:text-sm placeholder:font-normal"
                           value={validationCode[order.id] || ""}
@@ -474,6 +497,14 @@ const DeliveryDashboard = () => {
                           <CheckCircle className="h-6 w-6" />
                         </button>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleFailDelivery(order.id)}
+                        className="w-full mt-3 flex items-center justify-center gap-2 text-sm font-bold text-red-600 bg-red-50 hover:bg-red-100 border border-red-100 py-2.5 rounded-xl transition-colors"
+                      >
+                        <XCircle className="h-4 w-4" />
+                        Échec de livraison
+                      </button>
                     </div>
                   </div>
                 )}

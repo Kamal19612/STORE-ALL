@@ -79,12 +79,18 @@ public class WebPushService {
 
     /**
      * Envoie une notification push à tous les abonnés ayant le rôle donné.
+     * @param storeId si non null (et rôle ≠ SUPER_ADMIN), filtre par boutique utilisateur.
      */
-    public void notifyByRole(User.Role role, String title, String body, String tag) {
+    public void notifyByRole(User.Role role, String title, String body, String tag, Long storeId) {
         if (pushService == null) {
             return;
         }
-        List<PushSubscription> subscriptions = repo.findByUserRole(role);
+        List<PushSubscription> subscriptions;
+        if (storeId != null && role != User.Role.SUPER_ADMIN) {
+            subscriptions = repo.findByUserRoleAndStoreId(role, storeId);
+        } else {
+            subscriptions = repo.findByUserRole(role);
+        }
         if (subscriptions.isEmpty()) {
             return;
         }
@@ -112,7 +118,6 @@ public class WebPushService {
                 pushService.send(notification);
             } catch (Exception e) {
                 log.warn("Échec push vers {} : {}", sub.getEndpoint(), e.getMessage());
-                // Supprime les souscriptions expirées (410 Gone)
                 if (e.getMessage() != null && e.getMessage().contains("410")) {
                     repo.delete(sub);
                 }
@@ -120,22 +125,34 @@ public class WebPushService {
         }
     }
 
+    public void notifyByRole(User.Role role, String title, String body, String tag) {
+        notifyByRole(role, title, body, tag, null);
+    }
+
     public void notifyAdmins(String title, String body, String tag) {
+        notifyAdmins(title, body, tag, null);
+    }
+
+    public void notifyAdmins(String title, String body, String tag, Long storeId) {
         if (pushService == null) {
             log.warn(
                 "[NOTIF] channel=WEBPUSH audience=admin status=SKIPPED error=missing_vapid_config (app.webpush.vapid-*)"
             );
             return;
         }
-        notifyByRole(User.Role.SUPER_ADMIN, title, body, tag);
-        notifyByRole(User.Role.MANAGER, title, body, tag);
+        notifyByRole(User.Role.SUPER_ADMIN, title, body, tag, null);
+        notifyByRole(User.Role.MANAGER, title, body, tag, storeId);
     }
 
-    /** Notifications « tournée » : managers + super admins + livreurs boutique. */
     public void notifyDeliveryAgents(String title, String body, String tag) {
-        notifyByRole(User.Role.MANAGER, title, body, tag);
-        notifyByRole(User.Role.SUPER_ADMIN, title, body, tag);
-        notifyByRole(User.Role.DELIVERY_AGENT, title, body, tag);
+        notifyDeliveryAgents(title, body, tag, null);
+    }
+
+    /** Notifications « tournée » : managers boutique + super admins + livreurs boutique. */
+    public void notifyDeliveryAgents(String title, String body, String tag, Long storeId) {
+        notifyByRole(User.Role.MANAGER, title, body, tag, storeId);
+        notifyByRole(User.Role.SUPER_ADMIN, title, body, tag, null);
+        notifyByRole(User.Role.DELIVERY_AGENT, title, body, tag, storeId);
     }
 
     /**

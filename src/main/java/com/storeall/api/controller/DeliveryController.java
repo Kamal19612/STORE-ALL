@@ -1,5 +1,6 @@
 package com.storeall.api.controller;
 
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,10 +16,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.storeall.api.dto.DeliveryOrderResponse;
 import com.storeall.api.entity.Order;
 
 /**
- * API livraison (prise en charge, code client) : staff boutique (MANAGER / SUPER_ADMIN).
+ * API livraison (prise en charge, code client) : staff boutique (MANAGER / SUPER_ADMIN / DELIVERY_AGENT).
+ * Les réponses n'exposent jamais {@code confirmationCode}.
  */
 @CrossOrigin(origins = "*", maxAge = 3600)
 @RestController
@@ -29,31 +32,21 @@ public class DeliveryController {
     @Autowired
     private com.storeall.api.service.OrderService orderService;
 
-    /**
-     * GET /api/delivery/orders : Liste des commandes DISPONIBLES (CONFIRMED et
-     * sans livreur).
-     */
     @GetMapping
-    public ResponseEntity<Page<Order>> getOrdersForDelivery(Pageable pageable) {
-        return ResponseEntity.ok(orderService.getAvailableDeliveryOrders(pageable));
+    public ResponseEntity<Page<DeliveryOrderResponse>> getOrdersForDelivery(Pageable pageable) {
+        return ResponseEntity.ok(orderService.getAvailableDeliveryOrders(pageable).map(DeliveryOrderResponse::from));
     }
 
-    /**
-     * GET /api/delivery/orders/my-orders : Mes commandes prises en charge.
-     */
     @GetMapping("/my-orders")
-    public ResponseEntity<Page<Order>> getMyOrders(
+    public ResponseEntity<Page<DeliveryOrderResponse>> getMyOrders(
             Pageable pageable,
             org.springframework.security.core.Authentication authentication) {
         String username = authentication.getName();
-        return ResponseEntity.ok(orderService.getMyDeliveryOrders(username, pageable));
+        return ResponseEntity.ok(orderService.getMyDeliveryOrders(username, pageable).map(DeliveryOrderResponse::from));
     }
 
-    /**
-     * GET /api/delivery/orders/history : Livraisons terminées par le livreur connecté.
-     */
     @GetMapping("/history")
-    public ResponseEntity<Page<Order>> getMyDeliveryHistory(
+    public ResponseEntity<Page<DeliveryOrderResponse>> getMyDeliveryHistory(
             @org.springframework.data.web.PageableDefault(
                     sort = "deliveredAt",
                     direction = org.springframework.data.domain.Sort.Direction.DESC
@@ -62,7 +55,8 @@ public class DeliveryController {
             org.springframework.security.core.Authentication authentication) {
         String username = authentication.getName();
         java.time.LocalDateTime since = parseDeliveredAfter(deliveredAfter);
-        return ResponseEntity.ok(orderService.getMyDeliveryHistory(username, since, pageable));
+        return ResponseEntity.ok(
+                orderService.getMyDeliveryHistory(username, since, pageable).map(DeliveryOrderResponse::from));
     }
 
     private static java.time.LocalDateTime parseDeliveredAfter(String deliveredAfter) {
@@ -82,67 +76,53 @@ public class DeliveryController {
         }
     }
 
-    /**
-     * PUT /api/delivery/orders/{id}/claim : Prendre en charge une commande.
-     */
     @PutMapping("/{id}/claim")
-    public ResponseEntity<Order> claimOrder(
+    public ResponseEntity<DeliveryOrderResponse> claimOrder(
             @PathVariable Long id,
             org.springframework.security.core.Authentication authentication) {
         String username = authentication.getName();
-        return ResponseEntity.ok(orderService.claimOrder(id, username));
+        return ResponseEntity.ok(DeliveryOrderResponse.from(orderService.claimOrder(id, username)));
     }
 
-    /**
-     * POST /api/delivery/orders/{id}/complete : Valider la livraison avec code.
-     * Body: { "code": "1234" }
-     */
     @org.springframework.web.bind.annotation.PostMapping("/{id}/complete")
-    public ResponseEntity<Order> completeDelivery(
+    public ResponseEntity<DeliveryOrderResponse> completeDelivery(
             @PathVariable Long id,
             @RequestBody Map<String, String> payload,
             org.springframework.security.core.Authentication authentication) {
         String username = authentication.getName();
         String code = payload.get("code");
-        return ResponseEntity.ok(orderService.completeDelivery(id, username, code));
+        return ResponseEntity.ok(DeliveryOrderResponse.from(orderService.completeDelivery(id, username, code)));
     }
 
-    /**
-     * PATCH-like API (via PUT) pour le mobile: mise à jour de statut livraison.
-     *
-     * Body:
-     * - { "status": "CLAIMED" }                        -> claim
-     * - { "status": "DELIVERED", "code": "1234" }      -> complete
-     * - { "status": "FAILED", "reason": "..." }        -> annule (CANCELLED) avec note
-     */
     @PutMapping("/{id}/livraison")
-    public ResponseEntity<Order> updateDeliveryStatus(
+    public ResponseEntity<DeliveryOrderResponse> updateDeliveryStatus(
             @PathVariable Long id,
             @RequestBody Map<String, String> payload,
             org.springframework.security.core.Authentication authentication) {
         String username = authentication.getName();
         String status = payload.getOrDefault("status", "").trim().toUpperCase();
-        return switch (status) {
-            case "CLAIMED" -> ResponseEntity.ok(orderService.claimOrder(id, username));
+        Order result = switch (status) {
+            case "CLAIMED" -> orderService.claimOrder(id, username);
             case "DELIVERED" -> {
                 String code = payload.get("code");
-                yield ResponseEntity.ok(orderService.completeDelivery(id, username, code != null ? code : ""));
+                yield orderService.completeDelivery(id, username, code != null ? code : "");
             }
             case "FAILED" -> {
                 String reason = payload.getOrDefault("reason", "").trim();
-                yield ResponseEntity.ok(orderService.failDelivery(id, username, reason));
+                yield orderService.failDelivery(id, username, reason);
             }
-            default -> ResponseEntity.badRequest().build();
+            default -> null;
         };
+        if (result == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        return ResponseEntity.ok(DeliveryOrderResponse.from(result));
     }
 
-    /**
-     * GET /api/delivery/orders/sync : Synchronisation des données (Mode
-     * Offline). Query Param: lastSync (ISO string)
-     */
     @GetMapping("/sync")
-    public ResponseEntity<java.util.List<Order>> syncOrders(
+    public ResponseEntity<List<DeliveryOrderResponse>> syncOrders(
             @org.springframework.web.bind.annotation.RequestParam(required = false) String lastSync) {
-        return ResponseEntity.ok(orderService.syncOrders(lastSync));
+        return ResponseEntity.ok(
+                orderService.syncOrders(lastSync).stream().map(DeliveryOrderResponse::from).toList());
     }
 }

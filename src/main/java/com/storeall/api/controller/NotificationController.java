@@ -63,7 +63,10 @@ public class NotificationController {
         Collection<String> roles = authentication.getAuthorities().stream()
                 .map(a -> a.getAuthority())
                 .collect(Collectors.toList());
-        return notificationService.subscribe(username, roles);
+        Long storeId = userRepository.findByUsername(username)
+                .map(u -> u.getStore() != null ? u.getStore().getId() : null)
+                .orElse(null);
+        return notificationService.subscribe(username, roles, storeId);
     }
 
     // ─── Web Push ─────────────────────────────────────────────────────────────

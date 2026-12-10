@@ -24,6 +24,8 @@ export default function ProductCanvasEditor({
   existingTemplateName,
   removeTemplatePdf,
   onPdfChange,
+  managerStoreId,
+  existingProductSlug,
 }) {
   const [activeField, setActiveField] = useState("name");
 
@@ -65,7 +67,8 @@ export default function ProductCanvasEditor({
     [draft, mainPreview, secondaryPreviewUrls],
   );
 
-  const patch = (partial) => onChangeDraft({ ...draft, ...partial });
+  const patch = (partial) =>
+    onChangeDraft((prev) => ({ ...prev, ...partial }));
 
   const handleNameChange = (value) => {
     const next = { name: value };
@@ -213,6 +216,8 @@ export default function ProductCanvasEditor({
         removeTemplatePdf={removeTemplatePdf}
         onPdfChange={onPdfChange}
         disabled={disabled}
+        managerStoreId={managerStoreId}
+        existingProductSlug={existingProductSlug}
       />
     </div>
   );

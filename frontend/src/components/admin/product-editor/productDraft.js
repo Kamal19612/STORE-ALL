@@ -19,6 +19,7 @@ export function createEmptyProductDraft() {
     requiresPdfForm: false,
     removeTemplatePdf: false,
     productTypeId: "",
+    pdfDropdownAllowedOptions: {},
   };
 }
 

@@ -3,9 +3,10 @@ package com.storeall.api.service;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,18 +26,23 @@ public class NotificationService {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
 
-    // username -> set de connexions SSE (plusieurs appareils par utilisateur)
     private final Map<String, Set<SseEmitter>> emitters = new ConcurrentHashMap<>();
-
-    // username -> set de rôles Spring Security (ex: "ROLE_MANAGER")
     private final Map<String, Set<String>> userRoles = new ConcurrentHashMap<>();
+    /** username → storeId (null = SUPER_ADMIN / pas de boutique). */
+    private final Map<String, Long> userStoreIds = new ConcurrentHashMap<>();
 
-    /**
-     * Abonne un utilisateur authentifié au flux SSE.
-     */
     public SseEmitter subscribe(String username, Collection<String> roles) {
+        return subscribe(username, roles, null);
+    }
+
+    public SseEmitter subscribe(String username, Collection<String> roles, Long storeId) {
         SseEmitter emitter = new SseEmitter(Long.MAX_VALUE);
         userRoles.put(username, new HashSet<>(roles));
+        if (storeId != null) {
+            userStoreIds.put(username, storeId);
+        } else {
+            userStoreIds.remove(username);
+        }
         emitters.computeIfAbsent(username, k -> new CopyOnWriteArraySet<>()).add(emitter);
 
         Runnable cleanup = () -> {
@@ -46,6 +52,7 @@ public class NotificationService {
                 if (set.isEmpty()) {
                     emitters.remove(username);
                     userRoles.remove(username);
+                    userStoreIds.remove(username);
                 }
             }
             log.debug("SSE déconnecté : {}", username);
@@ -58,7 +65,6 @@ public class NotificationService {
             cleanup.run();
         });
 
-        // Envoyer un événement de bienvenue pour confirmer la connexion
         try {
             emitter.send(SseEmitter.event()
                     .name("connected")
@@ -67,63 +73,85 @@ public class NotificationService {
             log.warn("Impossible d'envoyer l'événement de connexion à {} : {}", username, e.getMessage());
         }
 
-        log.info("SSE connecté : {} (rôles: {})", username, roles);
+        log.info("SSE connecté : {} (rôles: {}, storeId={})", username, roles, storeId);
         return emitter;
     }
 
-    /**
-     * Envoie une notification à tous les utilisateurs ayant le rôle donné.
-     */
     public void notifyByRole(String role, String eventType, Object data) {
+        notifyByRole(role, eventType, data, null);
+    }
+
+    /**
+     * @param storeId si non null, les managers/livreurs ne reçoivent que les events de leur boutique ;
+     *                SUPER_ADMIN reçoit toujours.
+     */
+    public void notifyByRole(String role, String eventType, Object data, Long storeId) {
+        boolean superAdminRole = "ROLE_SUPER_ADMIN".equals(role);
         userRoles.forEach((username, roles) -> {
-            if (roles.contains(role)) {
-                Set<SseEmitter> set = emitters.get(username);
-                if (set == null || set.isEmpty()) return;
-                for (SseEmitter emitter : set) {
-                    try {
-                        emitter.send(SseEmitter.event()
+            if (!roles.contains(role)) {
+                return;
+            }
+            if (!superAdminRole && storeId != null) {
+                Long userStore = userStoreIds.get(username);
+                if (userStore != null && !Objects.equals(userStore, storeId)) {
+                    return;
+                }
+            }
+            Set<SseEmitter> set = emitters.get(username);
+            if (set == null || set.isEmpty()) {
+                return;
+            }
+            for (SseEmitter emitter : set) {
+                try {
+                    emitter.send(SseEmitter.event()
                             .name(eventType)
                             .data(data, MediaType.APPLICATION_JSON));
-                    } catch (Exception e) {
-                        log.debug("Impossible d'envoyer la notification à {} : {}", username, e.getMessage());
-                        set.remove(emitter);
-                    }
+                } catch (Exception e) {
+                    log.debug("Impossible d'envoyer la notification à {} : {}", username, e.getMessage());
+                    set.remove(emitter);
                 }
-                if (set.isEmpty()) {
-                    emitters.remove(username);
-                    userRoles.remove(username);
-                }
+            }
+            if (set.isEmpty()) {
+                emitters.remove(username);
+                userRoles.remove(username);
+                userStoreIds.remove(username);
             }
         });
     }
 
-    /** Notifie le staff connecté (SSE) : super admin + managers. */
     public void notifyAdmins(String eventType, Object data) {
-        notifyByRole("ROLE_SUPER_ADMIN", eventType, data);
-        notifyByRole("ROLE_MANAGER", eventType, data);
+        notifyAdmins(eventType, data, null);
     }
 
-    /** Alias historique : même audience que les managers pour les événements livraison. */
+    public void notifyAdmins(String eventType, Object data, Long storeId) {
+        notifyByRole("ROLE_SUPER_ADMIN", eventType, data, null);
+        notifyByRole("ROLE_MANAGER", eventType, data, storeId);
+    }
+
     public void notifyDeliveryAgents(String eventType, Object data) {
-        notifyByRole("ROLE_MANAGER", eventType, data);
-        notifyByRole("ROLE_SUPER_ADMIN", eventType, data);
-        notifyByRole("ROLE_DELIVERY_AGENT", eventType, data);
+        notifyDeliveryAgents(eventType, data, null);
     }
 
-    /**
-     * Heartbeat toutes les 20 secondes pour garder les connexions SSE actives
-     * (prévient la coupure par les proxies/load balancers).
-     */
+    public void notifyDeliveryAgents(String eventType, Object data, Long storeId) {
+        notifyByRole("ROLE_MANAGER", eventType, data, storeId);
+        notifyByRole("ROLE_SUPER_ADMIN", eventType, data, null);
+        notifyByRole("ROLE_DELIVERY_AGENT", eventType, data, storeId);
+    }
+
     @Scheduled(fixedRate = 20000)
     public void sendHeartbeat() {
-        if (emitters.isEmpty()) return;
+        if (emitters.isEmpty()) {
+            return;
+        }
         emitters.forEach((username, set) -> {
-            if (set == null || set.isEmpty()) return;
+            if (set == null || set.isEmpty()) {
+                return;
+            }
             for (SseEmitter emitter : set) {
                 try {
                     emitter.send(SseEmitter.event()
-                        .name("heartbeat")
-                        .data(Map.of("t", System.currentTimeMillis()), MediaType.APPLICATION_JSON));
+                            .name("heartbeat")
+                            .data(Map.of("t", System.currentTimeMillis()), MediaType.APPLICATION_JSON));
                 } catch (Exception e) {
                     set.remove(emitter);
                 }
@@ -131,31 +159,31 @@ public class NotificationService {
             if (set.isEmpty()) {
                 emitters.remove(username);
                 userRoles.remove(username);
+                userStoreIds.remove(username);
             }
         });
     }
 
-    /**
-     * Retourne le nombre de connexions SSE actives (pour le monitoring).
-     */
     public int getActiveConnections() {
         return emitters.values().stream().mapToInt(s -> s == null ? 0 : s.size()).sum();
     }
 
-    /**
-     * Ferme toutes les connexions SSE à l'arrêt du serveur.
-     * Évite le blocage de l'arrêt gracieux par des emitters longue durée.
-     */
     @PreDestroy
     public void closeAll() {
         log.info("Fermeture de {} connexions SSE...", emitters.size());
         emitters.values().forEach(set -> {
-            if (set == null) return;
+            if (set == null) {
+                return;
+            }
             set.forEach(emitter -> {
-                try { emitter.complete(); } catch (Exception ignored) {}
+                try {
+                    emitter.complete();
+                } catch (Exception ignored) {
+                }
             });
         });
         emitters.clear();
         userRoles.clear();
+        userStoreIds.clear();
     }
 }

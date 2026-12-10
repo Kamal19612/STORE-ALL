@@ -30,6 +30,7 @@ import com.storeall.api.dto.ImportSummary;
 import com.storeall.api.dto.ProductRequest;
 import com.storeall.api.dto.ProductResponse;
 import com.storeall.api.util.MediaUrlUtils;
+import com.storeall.api.util.PdfDropdownOptionsNormalizer;
 import com.storeall.api.entity.Category;
 import com.storeall.api.entity.Product;
 import com.storeall.api.entity.Store;
@@ -172,7 +173,14 @@ public class ProductService {
                 .productTypeKind(product.getProductType() != null && product.getProductType().getKind() != null
                         ? product.getProductType().getKind().name()
                         : null)
+                .pdfDropdownAllowedOptions(pdfDropdownAllowedOptionsForResponse(product))
                 .build();
+    }
+
+    private static Map<String, List<String>> pdfDropdownAllowedOptionsForResponse(Product product) {
+        Map<String, List<String>> map = PdfDropdownOptionsNormalizer.parse(
+                product == null ? null : product.getPdfDropdownAllowedOptionsJson());
+        return map.isEmpty() ? null : map;
     }
 
     /**
@@ -198,6 +206,23 @@ public class ProductService {
     /** PDF modèle présent → formulaire toujours exigé avant achat. */
     private static void syncRequiresPdfFormWithTemplate(Product product) {
         product.setRequiresPdfForm(hasPdfTemplate(product));
+    }
+
+    /**
+     * Persiste les restrictions de listes déroulantes. Sans PDF effectif → null (tout afficher).
+     * {@code keepIfUnspecified} : en mise à jour, {@code null} dans la requête conserve la valeur actuelle.
+     */
+    private static void applyPdfDropdownAllowedOptions(
+            Product product, ProductRequest request, boolean keepIfUnspecified) {
+        if (!hasPdfTemplate(product)) {
+            product.setPdfDropdownAllowedOptionsJson(null);
+            return;
+        }
+        Map<String, List<String>> incoming = request == null ? null : request.getPdfDropdownAllowedOptions();
+        if (incoming == null && keepIfUnspecified) {
+            return;
+        }
+        product.setPdfDropdownAllowedOptionsJson(PdfDropdownOptionsNormalizer.toJson(incoming));
     }
 
     /**
@@ -305,6 +330,7 @@ public class ProductService {
                 .templatePdfUrl(resolvedTemplatePath)
                 .build();
         syncRequiresPdfFormWithTemplate(product);
+        applyPdfDropdownAllowedOptions(product, request, false);
 
         Product saved = productRepository.save(product);
         saved = productMirrorSheetsService.ensureExternalId(saved);
@@ -360,6 +386,7 @@ public class ProductService {
             product.setTemplatePdfUrl(templatePdfPath);
         }
         syncRequiresPdfFormWithTemplate(product);
+        applyPdfDropdownAllowedOptions(product, request, true);
 
         // Mettre à jour l'image seulement si une nouvelle est fournie
         if (imageUrl != null && !imageUrl.isEmpty()) {

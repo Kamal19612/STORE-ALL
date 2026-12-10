@@ -183,14 +183,6 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     Page<Order> findByDeliveryAgentUsernameAndStatusAndDeliveredAtGreaterThanEqualAndDeletedFalseAndStore_Id(
         String username, Order.Status status, java.time.LocalDateTime since, Long storeId, Pageable pageable);
 
-    /**
-     * Export Google Sheets: toutes les commandes non supprimées.
-     */
-    @Query("SELECT o FROM Order o WHERE o.deleted = false ORDER BY o.createdAt DESC")
-    List<Order> findAllNotDeletedForExport();
-
-    @Query("SELECT o FROM Order o WHERE o.deleted = false AND o.store.id = :storeId ORDER BY o.createdAt DESC")
-    List<Order> findAllNotDeletedForExportByStore(@org.springframework.data.repository.query.Param("storeId") Long storeId);
 
     /**
      * Statistiques journalières des 7 derniers jours : [date, nbCommandes, revenu].
@@ -212,6 +204,27 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     /** Suppression boutique : toutes les commandes du tenant (y compris soft-deleted). */
     List<Order> findByStore_Id(Long storeId);
+
+/**
+ * Export Google Sheets: toutes les commandes non supprimées (items + produits chargés).
+ */
+@Query("""
+    SELECT DISTINCT o FROM Order o
+    LEFT JOIN FETCH o.items i
+    LEFT JOIN FETCH i.product
+    WHERE o.deleted = false
+    ORDER BY o.createdAt DESC
+    """)
+List<Order> findAllNotDeletedForExport();
+
+@Query("""
+    SELECT DISTINCT o FROM Order o
+    LEFT JOIN FETCH o.items i
+    LEFT JOIN FETCH i.product
+    WHERE o.deleted = false AND o.store.id = :storeId
+    ORDER BY o.createdAt DESC
+    """)
+List<Order> findAllNotDeletedForExportByStore(@Param("storeId") Long storeId);
 
     @Query("SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.items i LEFT JOIN FETCH i.product WHERE o.id = :id")
     Optional<Order> findByIdWithItems(@Param("id") Long id);
